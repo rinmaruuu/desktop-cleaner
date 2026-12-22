@@ -1,14 +1,15 @@
 # Progress
 
-**Now:** phase 2, task 2.10: independent review. Tasks 2.1 to 2.9 are done.
-**Next:** fix the findings, then show phase 2 to the owner.
+**Now:** phase 2 is finished, waiting for the owner's OK.
+**Next:** phase 3, the window.
 
 ## Done
 
 - **0.1–0.2** Repository, ignore rules, private-word hook, documents. `SPEC.md` and `PLAN.md` approved.
 - **1.1–1.11** Read-only scan and the `plan` command. 224 tests pass.
 - **1.12** Run on the real Desktop: one question, 0.9 s, names, sizes and times unchanged.
-- **2.1–2.9** Cleanup, journal, vault guard, index links, undo, crash recovery, Recycle Bin. 426 tests pass.
+- **2.1–2.9** Cleanup, journal, vault guard, index links, undo, crash recovery, Recycle Bin.
+- **2.10** Independent review: 3 critical, 6 high, 10 medium and 6 low findings, all fixed. Each has a test in `tests/test_safety.py`. 481 tests pass.
 
 ## Code map
 
@@ -29,6 +30,7 @@
 ## Checked on real documents (scripts in `local/`, not committed)
 
 - `evaluate.py` hides each vault and `UNI` file in turn and guesses its place: 118 right, 126 become a question, 2 differ and both guesses are in fact right.
+- `two_drives.py` moves made-up files between the real drives C: and D: and back: exact starting state, extra streams included.
 - `replay_clean.py` cleans and undoes the same copies: nothing lost, exact starting state restored.
 - `replay.py` repeats the cleanup of 22 December on temporary copies: every proposal matches what was done by hand.
 
@@ -39,7 +41,10 @@
 - Teaching material without a lab number goes to `UNI` for the subject's newest lab.
 - Files that need no question choose their names before questions do.
 - A job succeeds as a whole or is put back. After a crash a half-done job is put back and started again.
-- The journal records intentions; undo reads from the disk what really happened.
+- The journal records intentions; undo reads from the disk what really happened. Equal contents do not prove that the app made a file, so the journal also keeps its file ID.
+- An undo with problems can be repeated, but it does not hold up new scans.
+- If two Desktop files should replace the same vault file, the newest one does and the other stays.
+- A copy whose source is gone is never removed, even when it looks unfinished.
 - If the owner's file can't come back in an undo, its vault copy stays too.
 - Index links are added after all files, as a job of their own.
 - The Recycle Bin is refused also when it is too full, because Windows would then delete older things from it.
@@ -47,6 +52,7 @@
 
 ## Open problems
 
+- A move between drives does not keep the creation time or special permissions of a file. Contents, modification time, attributes and extra streams are kept.
 - **For the owner:** by S4 a folder where only `main.exe` or an empty file has no copy is a question, although such a file alone would be junk. Should junk inside folders and ZIPs count as known?
 - The owner has not chosen the personal folder yet. Needed in phase 3.
 - `gh` is not installed. Before the first push the owner creates the empty public repository and approves the list of files.
