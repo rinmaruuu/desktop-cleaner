@@ -368,3 +368,21 @@ def test_s9_every_choice_gives_the_same_name(one):
     proposal = one({"Lab6.1.pdf": pdf(TASK_SHEET, note="1"), "4564564.pdf": pdf(TASK_SHEET, note="2")})
     kept = [t.vault.name for o in proposal.options for t in o.targets if t.vault]
     assert kept == ["Zadanie Lab6.pdf"] * 2
+
+
+def test_certain_files_get_their_names_before_questions_do(plan, world):
+    result = plan({"Lab6.1.pdf": pdf(TASK_SHEET, note="1"), "4564564.pdf": pdf(TASK_SHEET, note="2"),
+                   "AOK Zadanie Lab6.pdf": pdf("AOK\nZadanie WinDLX zupelnie inne")})
+    certain, = result.certain
+    assert recommended(certain).vault.name == "AOK Zadanie Lab6.pdf"
+    names = [t.vault.name for o in result.questions[0].options for t in o.targets if t.vault]
+    assert names == ["Zadanie Lab6.pdf"] * 2
+
+
+def test_a_question_does_not_take_the_name_of_a_certain_file(plan):
+    result = plan({"4564564.pdf": pdf(TASK_SHEET, note="1"), "4564565.pdf": pdf(TASK_SHEET, note="2"),
+                   "5.pdf": pdf("Laboratorium 6 WinDLX\nPolecenie: petla po wektorze w DLX, rejestry")})
+    certain, = result.certain
+    assert recommended(certain).vault.name == "Zadanie Lab6.pdf"
+    assert {t.vault.name for o in result.questions[0].options for t in o.targets if t.vault} == {
+        "Zadanie Lab6 (2).pdf"}

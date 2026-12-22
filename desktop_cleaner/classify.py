@@ -18,6 +18,7 @@ IMAGES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".heic"})
 CODE = PLAIN_SUFFIXES - {".txt", ".md", ".log", ".csv"}
 _MAX_LEARNED = 20 * 2**20
 _READ_CHARS = 20_000
+_TASK_PAGES = 4         # longer PDFs with exercises are teaching material
 
 # Below MIN_SCORE a text shares only everyday words with a subject. MARGIN is how many times
 # better than the runner-up the winner must be. Tuned by hiding vault files one at a time.
@@ -239,8 +240,8 @@ def _text_words(text: str) -> set[str]:
 
 def _purpose(name: str, document: Document) -> str:
     suffix = PurePath(name).suffix.lower()
-    folded, start = fold(name), fold(document.text[:300])
-    if re.search(r"sprawozdani|raport|report", folded):
+    folded, start = fold(name), fold(document.text[:500])
+    if re.search(r"(?<![a-z])(sprawozdani|raport|report)", folded):
         return "report"
     if suffix in IMAGES:
         return "image"
@@ -248,8 +249,9 @@ def _purpose(name: str, document: Document) -> str:
         return "code"
     if re.search(r"(?<![a-z])(zad|zadani[ea]|polecenie)(?![a-z])", folded):
         return "task"
-    if re.search(r"sprawozdani", start):
+    # Task sheets mention reports too, so only a title or an author field makes a report.
+    if re.search(r"(?m)^\W*sprawozdanie(?![a-z])|wykonawca\s*:", start):
         return "report"
-    if re.search(r"(?<![a-z])(zadani[ea]|polecenie)(?![a-z])", start):
+    if (document.pages or 1) <= _TASK_PAGES and re.search(r"(?<![a-z])(zadani[eau]|poleceni)", start):
         return "task"
     return "material" if suffix in (".pdf", ".pptx", ".ppt", ".odp") else "document"

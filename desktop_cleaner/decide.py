@@ -3,9 +3,10 @@
 import os
 import re
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path, PurePath
 
 from desktop_cleaner import winfs
@@ -214,7 +215,7 @@ class _Decider:
 
     # S7-S13: single files
 
-    def _files(self, files: list[Item]) -> Iterator[Proposal]:
+    def _files(self, files: list[Item]) -> list[Proposal]:
         guesses = {id(i): self.classifier.guess(i.name, self.cache.document(i.path)) for i in files}
         proposals, rest, new_labs = [], [], defaultdict(list)
         for item in files:
@@ -223,7 +224,8 @@ class _Decider:
             proposals += [special] if special else []
             rest += [] if special else [item]
         groups, rest = self._document_groups(rest, guesses)
-        proposals += groups
+        # Files that need no question choose their names first.
+        rest.sort(key=lambda i: not guesses[id(i)].clear)
         for item in rest:
             guess = guesses[id(item)]
             if self._needs_new_lab(guess):
@@ -238,7 +240,7 @@ class _Decider:
                     [self._personal(item), self._stay(item), self._leftover(item)]))
         for (subject, _, _), items in new_labs.items():
             proposals.append(self._new_lab(self.vault[subject], items, guesses))
-        return proposals
+        return proposals + [build() for build in groups]
 
     def _too_big(self, item: Item, guess: Guess) -> Proposal | None:
         if item.size <= MAX_VAULT_SIZE:
@@ -282,7 +284,7 @@ class _Decider:
         return Proposal([item], "S8", reason, options, recommended=0 if newer else 1,
                         copies=[old.path])
 
-    def _document_groups(self, files, guesses) -> tuple[list[Proposal], list[Item]]:
+    def _document_groups(self, files, guesses) -> tuple[list[Callable[[], Proposal]], list[Item]]:
         documents = {id(i): self.cache.document(i.path) for i in files
                      if i.path.suffix.lower() in DOCUMENTS}
         groups = defaultdict(list)
@@ -303,11 +305,11 @@ class _Decider:
         for key, items in groups.items():
             copy = in_vault.get(key)
             if copy:
-                proposals.append(self._same_as_vault(items, copy))
+                proposals.append(partial(self._same_as_vault, items, copy))
             elif len(items) > 1:
                 scans = [i for i in unreadable if i not in items and id(i) not in used
                          and self._possibly_same(i, items, guesses, documents)]
-                proposals.append(self._same_documents(items, scans, guesses))
+                proposals.append(partial(self._same_documents, items, scans, guesses))
                 items = items + scans
             else:
                 continue

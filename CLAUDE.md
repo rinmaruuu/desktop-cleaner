@@ -11,8 +11,8 @@ Read `SPEC.md`, `LOCAL.md`, `PLAN.md` and `PROGRESS.md` first. `SPEC.md` is the 
 - Ask before installing anything system-wide, adding a package not in `SPEC.md`, or doing anything that can't be undone.
 
 ## Run
-- App: `.venv\Scripts\python -m desktop_cleaner` (from task 1.1)
-- Tests: `.venv\Scripts\python -m pytest`
+- Plan only: `.venv\Scripts\python -m desktop_cleaner plan --settings local\settings.json --data local\data`
+- Tests: `.venv\Scripts\python run_tests.py` (all, in parallel). One file: `.venv\Scripts\python -m pytest tests\test_x.py`
 
 ## Tests
 - Write them from `SPEC.md` before the code and see them fail for the right reason. Run all tests after every change.

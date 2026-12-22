@@ -1,22 +1,41 @@
 # Progress
 
-**Now:** phase 1, task 1.1. The owner approved `SPEC.md` and `PLAN.md` on 2026-12-22.
-**Next:** task 1.2.
+**Now:** phase 1 is finished, waiting for the owner's OK.
+**Next:** phase 2, task 2.1. No code that moves files exists yet.
 
 ## Done
 
-- **0.1** Repository, ignore rules, private-word hook, project documents. The hook was tested in a throwaway repository: it blocks a private word in content, file name and message, and blocks everything if the word list is missing. A clean commit passes.
+- **0.1–0.2** Repository, ignore rules, private-word hook, documents. `SPEC.md` and `PLAN.md` approved.
+- **1.1–1.11** Read-only scan and the `plan` command. 224 tests pass.
+- **1.12** Run on the real Desktop: one question, 0.9 s, names, sizes and times unchanged.
 
-## Decisions from the interview (2026-12-22, all in `SPEC.md`)
+## Code map
 
-1. Text that differs only in line endings counts as a copy, except `.sh` (5.2). This extends hard rule H5.
-2. Recent means the two latest labs of a subject, or newer (5.3).
-3. New lab without a folder: ask once per lab, with a suggested name (S11).
-4. Project folder: whole to `UNI`, code and reports to the vault (5.5).
-5. Non-university file: recommend the personal folder from the settings (S12).
+| Module | Role |
+|---|---|
+| `settings`, `winfs` | Places, subjects, Windows details (Desktop location, long paths, open files) |
+| `names`, `text`, `hashing` | What a name says, text of documents, hashes with a cache |
+| `index`, `vaultmap` | Safe copies; labs of each subject in the vault and `UNI` |
+| `desktop`, `classify`, `decide`, `plan` | Items on the Desktop, subject and lab, S1–S13, all together |
+| `report`, `cli` | The plan as text |
+
+`tests/world.py` builds the main test case. `Proposal`, `Option` and `Target` in `decide.py` are what phase 2 executes and phase 3 shows.
+
+## Checked on real documents (scripts in `local/`, not committed)
+
+- `evaluate.py` hides each vault and `UNI` file in turn and guesses its place: 118 right, 126 become a question, 2 differ and both guesses are in fact right.
+- `replay.py` repeats the cleanup of 22 December on temporary copies: every proposal matches what was done by hand.
+
+## Decisions made while building
+
+- A lab known only from similar text is always a question, because code for a new lab resembles the previous one.
+- Vault dates come from Git syncs, so for an older Desktop file "Keep both" is recommended, not "Leftover".
+- Teaching material without a lab number goes to `UNI` for the subject's newest lab.
+- Files that need no question choose their names before questions do.
+- Identical files that are both on the Desktop, such as `a.pdf` and `a (1).pdf`, share one card like S9.
 
 ## Open problems
 
+- **For the owner:** by S4 a folder where only `main.exe` or an empty file has no copy is a question, although such a file alone would be junk. Should junk inside folders and ZIPs count as known?
 - The owner has not chosen the personal folder yet. Needed in phase 3.
 - `gh` is not installed. Before the first push the owner creates the empty public repository and approves the list of files.
-- The real Desktop is nearly empty, so the comparison in 1.12 relies mostly on the main test case.

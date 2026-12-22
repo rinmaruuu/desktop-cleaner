@@ -128,3 +128,17 @@ def test_topic_finds_the_homework_variant(world, tmp_path):
         classifier = Classifier(VaultMap.build(world.settings), CopyIndex(), cache)
         result = classifier.guess("sprawozdanie_garaze.docx")
     assert (result.subject, result.lab, result.variant) == ("PO", 2, "pd")
+
+
+@pytest.mark.parametrize("name, data, purpose", [
+    # A task sheet may mention the report that has to be written.
+    ("1.pdf", pdf("Lab6 2026\nW tym zadaniu k to cyfra numeru autora sprawozdania."), "task"),
+    ("1.pdf", pdf("Akademia\nWydzial\nSprawozdanie z laboratorium nr 6\nZadanie 1"), "report"),
+    ("1.pdf", pdf("Architektura komputerow\nLaboratorium 4\nWykonawca: Student\nZadanie"), "report"),
+    ("1.docx", docx("SYSTEMY OPERACYJNE", "Sprawozdanie z laboratorium numer 8"), "report"),
+    ("Antysprawozdanie.pdf", pdf("Wybor ciekawszych elementow ze sprawozdan"), "material"),
+    # A long PDF with exercises inside is teaching material, not a task sheet.
+    ("1.pdf", pdf("Wprowadzenie, zadanie 1", "b", "c", "d", "e"), "material"),
+])
+def test_purpose_from_the_text(guess, name, data, purpose):
+    assert guess(name, data).purpose == purpose
