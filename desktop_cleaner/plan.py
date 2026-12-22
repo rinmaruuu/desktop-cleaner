@@ -22,6 +22,7 @@ class Plan:
     proposals: list[Proposal] = field(default_factory=list)
     skipped: list[Skipped] = field(default_factory=list)
     unreadable: list[Path] = field(default_factory=list)    # not checked in the vault or UNI
+    index: CopyIndex = field(default_factory=CopyIndex)
 
     @property
     def questions(self) -> list[Proposal]:
@@ -43,4 +44,4 @@ def make_plan(settings: Settings, cache: Cache,
     vault = VaultMap.build(settings)
     classifier = Classifier(vault, index, cache)
     proposals = decide(scan.items, settings, index, vault, classifier, cache)
-    return Plan(proposals, scan.skipped, index.unreadable)
+    return Plan(proposals, scan.skipped, index.unreadable, index)

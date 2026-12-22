@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from desktop_cleaner import winfs
-from desktop_cleaner.hashing import Cache, Hashes, digest
+from desktop_cleaner.hashing import Cache, Hashes, compute, digest
 from desktop_cleaner.settings import Settings
 
 MAX_UNPACKED = 4 * 2**30
@@ -78,7 +78,7 @@ class _BadArchive(Exception):
     pass
 
 
-class _Untouchable(Exception):
+class Untouchable(Exception):
     pass
 
 
@@ -96,13 +96,13 @@ def scan_desktop(settings: Settings, cache: Cache,
         try:
             _check(entry)
             result.items.append(_folder(entry, cache) if entry.is_dir() else _file(entry, cache))
-        except (_Untouchable, OSError) as error:
+        except (Untouchable, OSError) as error:
             result.skipped.append(Skipped(path, _reason(error)))
     return result
 
 
 def _reason(error: Exception) -> str:
-    return str(error) if isinstance(error, _Untouchable) else f"can't be read: {error.strerror}"
+    return str(error) if isinstance(error, Untouchable) else f"can't be read: {error.strerror}"
 
 
 def _is_protected(name: str) -> bool:
@@ -115,11 +115,11 @@ def _is_system(name: str) -> bool:
 
 def _check(entry: os.DirEntry):
     if winfs.is_link(entry):
-        raise _Untouchable("is a link to another place")
+        raise Untouchable("is a link to another place")
     if winfs.is_cloud_only(entry):
-        raise _Untouchable("is only in the cloud, not on this computer")
+        raise Untouchable("is only in the cloud, not on this computer")
     if not entry.is_dir() and winfs.is_open_elsewhere(entry.path):
-        raise _Untouchable("is open in another program")
+        raise Untouchable("is open in another program")
 
 
 def _file(entry: os.DirEntry, cache: Cache) -> Item:
@@ -143,8 +143,8 @@ def _collect(folder: str, prefix: str, item: Item, cache: Cache):
         name = prefix + entry.name
         try:
             _check(entry)
-        except _Untouchable as error:
-            raise _Untouchable(f"{name} inside it {error}") from None
+        except Untouchable as error:
+            raise Untouchable(f"{name} inside it {error}") from None
         if entry.is_dir():
             item.project |= entry.name == ".vscode"
             _collect(entry.path, name + "/", item, cache)
@@ -187,3 +187,18 @@ def _zip_time(info: zipfile.ZipInfo) -> float:
         return datetime(*info.date_time).timestamp()
     except (ValueError, OSError):
         return 0.0
+
+
+class _Fresh:
+    """Stands in for the cache when the real contents matter."""
+    hashes = staticmethod(compute)
+
+
+def inspect(path: Path) -> Item:
+    """Reads one Desktop entry again, trusting no cache. Raises Untouchable."""
+    with os.scandir(winfs.long(path.parent)) as entries:
+        entry = next((e for e in entries if e.name == path.name), None)
+    if entry is None:
+        raise Untouchable("is no longer there")
+    _check(entry)
+    return _folder(entry, _Fresh) if entry.is_dir() else _file(entry, _Fresh)

@@ -90,3 +90,29 @@ def is_open_elsewhere(path: Path | str) -> bool:
         if ctypes.get_last_error() not in (_SHARING_VIOLATION, _LOCK_VIOLATION):
             return False
     return True
+
+
+class _ProcessEntry(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+                ("name", wintypes.WCHAR * 260)]
+
+
+_kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+_kernel32.Process32FirstW.argtypes = _kernel32.Process32NextW.argtypes = [
+    wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
+
+
+def is_running(program: str) -> bool:
+    snapshot = _kernel32.CreateToolhelp32Snapshot(2, 0)
+    entry = _ProcessEntry(size=ctypes.sizeof(_ProcessEntry))
+    try:
+        more = _kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.name.casefold() == program.casefold():
+                return True
+            more = _kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        return False
+    finally:
+        _kernel32.CloseHandle(snapshot)

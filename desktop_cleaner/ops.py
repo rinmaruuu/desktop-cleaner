@@ -22,10 +22,10 @@ def checkpoint() -> None:
 
 
 def same_drive(a: Path, b: Path) -> bool:
-    return _volume(a) == _volume(b)
+    return volume(a) == volume(b)
 
 
-def _volume(path: Path) -> int | str:
+def volume(path: Path) -> int | str:
     path = winfs.plain(path)
     while not os.path.exists(winfs.long(path)) and path.parent != path:
         path = path.parent
