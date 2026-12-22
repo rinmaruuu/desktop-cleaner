@@ -19,7 +19,7 @@ def vault_problem(vault: Path) -> str | None:
     git = _git_folder(vault)
     if git is None:
         return None
-    unfinished = unfinished_operation(git)
+    unfinished = unfinished_operation(vault)
     if unfinished:
         return unfinished
     deadline = time.monotonic() + WAIT
@@ -37,7 +37,10 @@ def vault_problem(vault: Path) -> str | None:
     return None
 
 
-def unfinished_operation(git: Path) -> str | None:
+def unfinished_operation(vault: Path) -> str | None:
+    git = _git_folder(vault)
+    if git is None:
+        return None
     for name, operation in _UNFINISHED.items():
         if (git / name).exists():
             return f"The vault has an unfinished {operation}"

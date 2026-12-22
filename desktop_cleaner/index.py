@@ -65,5 +65,5 @@ def _files(folder: str) -> Iterator[os.DirEntry]:
         if entry.is_dir():
             if entry.name not in SKIPPED_FOLDERS:
                 yield from _files(entry.path)
-        else:
+        elif not (entry.name.startswith("~dc-") and entry.name.endswith(".part")):
             yield entry

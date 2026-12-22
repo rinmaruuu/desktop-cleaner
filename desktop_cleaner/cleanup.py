@@ -1,6 +1,7 @@
 """Carries out the answered plan. Each Desktop item is one job: it succeeds as a whole, or
 everything already done for it is put back."""
 
+import hashlib
 import os
 import shutil
 from collections import defaultdict
@@ -14,12 +15,14 @@ from desktop_cleaner.desktop import Item, Untouchable, inspect
 from desktop_cleaner.hashing import Hashes, compute
 from desktop_cleaner.index import CopyIndex
 from desktop_cleaner.journal import Journal
+from desktop_cleaner.notes import LinkRequest, add_links, request_for
 from desktop_cleaner.ops import Refused
 from desktop_cleaner.plan import Plan
-from desktop_cleaner.settings import Settings
+from desktop_cleaner.settings import Settings, Subject
 from desktop_cleaner.undo import revert_job
 
 _SPARE_SPACE = 50 * 2**20
+LINKS = -1      # the job number of the index notes
 
 
 class Refusal(Exception):
@@ -62,6 +65,8 @@ class Moved:
 class Summary:
     moved: list[Moved] = field(default_factory=list)
     left: list[tuple[Path, str]] = field(default_factory=list)
+    linked: list[Path] = field(default_factory=list)            # index notes with new links
+    missing_links: list[Path] = field(default_factory=list)     # new vault files without a link
     open_obsidian: bool = False
 
 
@@ -208,6 +213,9 @@ class _Runner:
                 continue
             self.progress(Path(job.path))
             self.journal.finish_job(number, self._attempt(number, job))
+        if LINKS not in self.journal.jobs:
+            self.journal.mark("missing_links", self._add_links())
+            self.journal.finish_job(LINKS)
         self.journal.mark("ended")
         return self._summary()
 
@@ -229,8 +237,10 @@ class _Runner:
 
     def _check(self, job: Job) -> None:
         if job.copies or job.replaces:
-            if self.vault_problem:
-                raise Refused(self.vault_problem)
+            # Obsidian Git may start a merge while the cleanup is running.
+            problem = self.vault_problem or guard.unfinished_operation(self.settings.vault)
+            if problem:
+                raise Refused(problem)
             for copy in job.copies:
                 if not winfs.is_inside(Path(copy["target"]), self.settings.vault):
                     raise Refused("its destination is outside the vault")
@@ -260,8 +270,52 @@ class _Runner:
             self._make_folders(number, target.parent)
             self._move(number, Path(job.path), target, "original")
 
+    def _add_links(self) -> list[str]:
+        """Links the new vault files in their index notes. Returns those that found no place."""
+        try:
+            revert_job(self.journal, LINKS, self.backups)
+        except (Refused, OSError):
+            pass            # the owner edited the note meanwhile; links already there are found
+        notes, missing = defaultdict(list), []
+        for number, job in enumerate(self.jobs):
+            for copy in job.copies if not self.journal.jobs[number] else []:
+                found = request_for(Path(copy["target"]), self.settings)
+                if found:
+                    note, subject, request = found
+                    notes[note].append((subject, request, copy["target"]))
+        for note, entries in notes.items():
+            targets = {request.path: target for _, request, target in entries}
+            try:
+                left = self._edit_note(note, entries[0][0], [r for _, r, _ in entries])
+            except (Refused, OSError, UnicodeDecodeError):
+                left = [r for _, r, _ in entries]
+            missing += [targets[r.path] for r in left]
+        return missing
+
+    def _edit_note(self, note: Path, subject: Subject, requests: list[LinkRequest]):
+        data = Path(winfs.long(note)).read_bytes()
+        text, missing = add_links(data.decode("utf-8"), requests, subject.lab_words)
+        new = text.encode("utf-8")
+        if new == data:
+            return missing
+        before = hashlib.sha256(data).hexdigest()
+        # Every attempt is in the journal, so this name was never used.
+        attempt = str(len(self.journal.actions(LINKS)))
+        backup = self.backups / "notes" / attempt / note.relative_to(self.settings.vault)
+        action = self.journal.begin(
+            LINKS, "note", target=str(note), backup=str(backup), before=before,
+            after=hashlib.sha256(new).hexdigest(), time=os.stat(winfs.long(note)).st_mtime_ns)
+        temporary = temporary_name(self.journal, action)
+        os.makedirs(winfs.long(backup.parent), exist_ok=True)
+        ops.copy(note, backup, before, temporary)
+        ops.write_note(note, new, before, temporary)
+        self.journal.done(action)
+        return missing
+
     def _move(self, number: int, source: Path, target: Path, role: str) -> None:
         content = ops.content_of(source)
+        if role == "original" and isinstance(content, str) and [content] != self.jobs[number].fingerprint:
+            raise Refused("changed since the scan")
         action = self.journal.begin(number, "move", source=str(source), target=str(target),
                                     content=content, role=role)
         ops.move(source, target, content, temporary_name(self.journal, action))
@@ -293,6 +347,9 @@ class _Runner:
                 Path(job.move_to), self.settings.leftovers)
             summary.moved.append(Moved(Path(job.path), places, leftover))
             wrote_vault |= bool(job.copies)
+        summary.linked = [Path(a["target"]) for a in self.journal.actions(LINKS)
+                          if a["done"] and not a["reverted"]]
+        summary.missing_links = [Path(p) for p in self.journal.marks["missing_links"]]
         summary.open_obsidian = wrote_vault and not winfs.is_running("Obsidian.exe")
         return summary
 
@@ -314,3 +371,41 @@ def _reason(error: Exception) -> str:
 
 def temporary_name(journal: Journal, action: dict) -> str:
     return f"~dc-{journal.id}-{action['n']}.part"
+
+
+# Undo
+
+@dataclass
+class UndoSummary:
+    restored: list[Path] = field(default_factory=list)
+    problems: list[tuple[Path, str]] = field(default_factory=list)
+
+
+def undo_last(settings: Settings, data: Path) -> UndoSummary:
+    """Reverses the last cleanup, also one that was interrupted, and carries on with
+    an undo that was interrupted."""
+    journal = Journal.latest(journal_folder(data))
+    if journal is None or journal.marks.get("undone"):
+        raise Refusal("There is no cleanup to undo")
+    actions = [a for number in [LINKS, *range(len(journal.header["jobs"]))]
+               for a in journal.actions(number) if not a["reverted"]]
+    if any(winfs.is_inside(Path(a[end]), settings.vault)
+           for a in actions for end in ("source", "target") if end in a):
+        problem = guard.vault_problem(settings.vault)
+        if problem:
+            raise Refusal(f"{problem}. Settle it first, then undo")
+    journal.mark("undoing")
+    summary, backups = UndoSummary(), data / "backups" / journal.id
+    for number in [LINKS, *reversed(range(len(journal.header["jobs"])))]:
+        begun = [a for a in journal.actions(number)]
+        if not begun or journal.jobs.get(number):
+            continue
+        path = Path(begun[0]["target"] if number == LINKS else journal.header["jobs"][number]["path"])
+        try:
+            revert_job(journal, number, backups)
+            if number != LINKS:
+                summary.restored.append(path)
+        except (Refused, OSError) as error:
+            summary.problems.append((path, _reason(error)))
+    journal.mark("undone")
+    return summary

@@ -15,6 +15,8 @@ def revert_job(journal: Journal, job: int, backups: Path) -> None:
     """Newest action first. Raises Refused when something changed, leaving that alone."""
     actions = [a for a in journal.actions(job) if not a["reverted"]]
     for action in actions:
+        _discard_unfinished(journal, action)
+    for action in actions:
         if action.get("role") == "original":
             # Checked before anything else: if the owner's file can't come back,
             # its copy in the vault must stay too.
@@ -24,9 +26,20 @@ def revert_job(journal: Journal, job: int, backups: Path) -> None:
         journal.reverted(action)
 
 
-def _temporary(journal: Journal, action: dict, path: str, undoing: bool) -> Path:
-    mark = "u" if undoing else ""
-    return Path(path).with_name(f"~dc-{journal.id}-{mark}{action['n']}.part")
+def _temporary_name(journal: Journal, action: dict) -> str:
+    return f"~dc-{journal.id}-u{action['n']}.part"
+
+
+def _discard_unfinished(journal: Journal, action: dict) -> None:
+    """Removes half-made copies that a crash left. Their names belong to this action only."""
+    names = {_temporary_name(journal, action), f"~dc-{journal.id}-{action['n']}.part"}
+    places = [Path(action[key]) for key in ("source", "target", "backup") if key in action]
+    for place in places:
+        for name in names:
+            ops.discard(place.with_name(name))
+        for folder, folders, files in os.walk(winfs.long(place)):
+            for name in names & {*folders, *files}:
+                ops.discard(Path(folder) / name)
 
 
 def _check_original(action: dict) -> None:
@@ -49,7 +62,6 @@ def _revert_folder(journal: Journal, action: dict, backups: Path) -> None:
 
 def _revert_copy(journal: Journal, action: dict, backups: Path) -> None:
     target = Path(action["target"])
-    ops.discard(_temporary(journal, action, action["target"], False))
     if not exists(target):
         return
     if content_of(target) != action["content"]:
@@ -61,9 +73,7 @@ def _revert_copy(journal: Journal, action: dict, backups: Path) -> None:
 
 def _revert_move(journal: Journal, action: dict, backups: Path) -> None:
     source, target, content = Path(action["source"]), Path(action["target"]), action["content"]
-    ops.discard(_temporary(journal, action, action["target"], False))
-    back = _temporary(journal, action, action["source"], True)
-    ops.discard(back)
+    temporary = _temporary_name(journal, action)
     if not exists(target):
         if not exists(source):
             raise Refused(f"{target} is no longer there")
@@ -73,7 +83,7 @@ def _revert_move(journal: Journal, action: dict, backups: Path) -> None:
         if now != content:
             raise Refused(f"{target} has changed since the cleanup, so it stays")
         os.makedirs(winfs.long(source.parent), exist_ok=True)
-        ops.move(target, source, content, back.name)
+        ops.move(target, source, content, temporary)
         return
     # Both exist: a move between drives was stopped while its source was being removed.
     if not _is_part(now, content):
@@ -84,8 +94,21 @@ def _revert_move(journal: Journal, action: dict, backups: Path) -> None:
     if here != content:
         if now != content or not _is_part(here, content):
             raise Refused(f"{source} is taken by another file")
-        _restore_missing(target, source, content, here, back.name)
+        _restore_missing(target, source, content, here, temporary)
     _set_aside(journal, action, target, backups)
+
+
+def _revert_note(journal: Journal, action: dict, backups: Path) -> None:
+    note, backup = Path(action["target"]), Path(action["backup"])
+    if not exists(note):
+        raise Refused(f"{note} is no longer there")
+    now = content_of(note)
+    if now != action["before"]:
+        if now != action["after"]:
+            raise Refused(f"{note} has changed since the cleanup, so its links stay")
+        ops.write_note(note, Path(winfs.long(backup)).read_bytes(), now,
+                       _temporary_name(journal, action))
+    os.utime(winfs.long(note), ns=(action["time"], action["time"]))
 
 
 def _is_part(found: ops.Content, whole: ops.Content) -> bool:
@@ -113,4 +136,5 @@ def _set_aside(journal: Journal, action: dict, path: Path, backups: Path) -> Non
     ops.move(path, folder / path.name, content_of(path), f"~dc-{journal.id}-s{action['n']}.part")
 
 
-_REVERT = {"folder": _revert_folder, "copy": _revert_copy, "move": _revert_move}
+_REVERT = {"folder": _revert_folder, "copy": _revert_copy, "move": _revert_move,
+           "note": _revert_note}

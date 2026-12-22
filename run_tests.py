@@ -1,16 +1,18 @@
 """Runs all tests in parallel: python run_tests.py"""
 
+import os
 import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-PARTS = 6
+PARTS = 10
 PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 
 
 def run(*arguments: str) -> subprocess.CompletedProcess:
-    return subprocess.run([*PYTEST, *arguments], capture_output=True, encoding="utf-8")
+    return subprocess.run([*PYTEST, *arguments], capture_output=True, encoding="utf-8",
+                          errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
 
 
 def main() -> int:

@@ -69,6 +69,7 @@ def copy(source: Path, target: Path, sha: str, temporary: str) -> None:
         raise Refused(f"{target} already exists")
     part = target.with_name(temporary)
     try:
+        discard(part)       # left by a crash
         checkpoint()
         with open(winfs.long(source), "rb") as reader, open(winfs.long(part), "xb") as writer:
             shutil.copyfileobj(reader, writer, 2**20)
@@ -109,6 +110,7 @@ def _rename(source: Path, target: Path) -> None:
 def _copy_folder(source: Path, target: Path, content: dict, temporary: str) -> None:
     part = target.with_name(temporary)
     try:
+        discard(part)
         checkpoint()
         os.mkdir(winfs.long(part))
         for folder in content["folders"]:
@@ -150,6 +152,27 @@ def _remove_file(path: Path) -> None:
     os.chmod(winfs.long(path), stat.S_IWRITE | stat.S_IREAD)
     os.remove(winfs.long(path))
     checkpoint()
+
+
+def write_note(path: Path, data: bytes, expected_sha: str, temporary: str) -> None:
+    """The one place where a file is replaced: an index note, after its backup is made."""
+    part = path.with_name(temporary)
+    try:
+        discard(part)
+        checkpoint()
+        with open(winfs.long(part), "xb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        checkpoint()
+        # As late as possible: Obsidian may be saving the same note.
+        if file_sha(path) != expected_sha:
+            raise Refused(f"{path.name} has changed")
+        os.replace(winfs.long(part), winfs.long(path))
+        checkpoint()
+    except (OSError, Refused):
+        discard(part)
+        raise
 
 
 def remove_empty_folder(path: Path) -> bool:
