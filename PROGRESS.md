@@ -1,7 +1,7 @@
 # Progress
 
-**Now:** phase 1 is finished, waiting for the owner's OK.
-**Next:** phase 2, task 2.1. No code that moves files exists yet.
+**Now:** phase 2, task 2.1. The owner approved phase 1.
+**Next:** tasks 2.2 to 2.10.
 
 ## Done
 
