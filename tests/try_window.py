@@ -8,14 +8,17 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))     # also when run as a file
 
-from desktop_cleaner import recycle
-from desktop_cleaner.recycle import Bin
-from desktop_cleaner.ui import style
-from desktop_cleaner.ui.window import Window
-from tests.cleaning import data_folder
-from tests.world import World
+from PySide6.QtCore import QTimer                       # noqa: E402
+from PySide6.QtWidgets import QApplication              # noqa: E402
+
+from desktop_cleaner import recycle                     # noqa: E402
+from desktop_cleaner.recycle import Bin                 # noqa: E402
+from desktop_cleaner.ui import style                    # noqa: E402
+from desktop_cleaner.ui.window import Window            # noqa: E402
+from tests.cleaning import data_folder                  # noqa: E402
+from tests.world import World                           # noqa: E402
 
 
 def main() -> int:
@@ -33,6 +36,8 @@ def main() -> int:
         window = Window(data)
         window.setWindowTitle("Desktop Cleaner (made-up files)")
         window.show()
+        if "--close" in sys.argv:       # only checks that it starts
+            QTimer.singleShot(200, app.quit)
         return app.exec()
 
 

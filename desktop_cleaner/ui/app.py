@@ -2,12 +2,13 @@ import ctypes
 import hashlib
 import os
 import sys
+import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile
+from PySide6.QtCore import QLockFile, Qt
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from desktop_cleaner.ui import style
 from desktop_cleaner.ui.window import Window
@@ -44,10 +45,20 @@ class OnlyCopy:
         self._lock.unlock()
 
 
+def show_unexpected(kind, error, trace) -> None:
+    """The packaged app has no terminal, so an error in the window would pass unnoticed."""
+    box = QMessageBox(QMessageBox.Critical, "Desktop Cleaner",
+                      f"Something unexpected went wrong: {kind.__name__}: {error}")
+    box.setTextFormat(Qt.PlainText)
+    box.setDetailedText("".join(traceback.format_exception(kind, error, trace)))
+    box.exec()
+
+
 def run(data: Path) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationDisplayName("Desktop Cleaner")
     style.apply(app)
+    sys.excepthook = show_unexpected
     windows: list[Window] = []
     only = OnlyCopy(data)
     if not only.start(lambda: [w.bring_to_front() for w in windows]):
