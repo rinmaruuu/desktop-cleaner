@@ -1,7 +1,7 @@
 # Progress
 
-**Now:** phase 2, task 2.1. The owner approved phase 1.
-**Next:** tasks 2.2 to 2.10.
+**Now:** phase 2, task 2.10: independent review. Tasks 2.1 to 2.9 are done.
+**Next:** fix the findings, then show phase 2 to the owner.
 
 ## Done
 

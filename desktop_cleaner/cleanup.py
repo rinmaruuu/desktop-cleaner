@@ -228,11 +228,11 @@ class _Runner:
             self._carry_out(number, job)
             return ""
         except (Refused, Untouchable, OSError) as error:
-            reason = _reason(error)
+            reason = reason_of(error)
         try:
             revert_job(self.journal, number, self.backups)
         except (Refused, OSError) as error:
-            reason += f". Not everything could be put back: {_reason(error)}"
+            reason += f". Not everything could be put back: {reason_of(error)}"
         return reason
 
     def _check(self, job: Job) -> None:
@@ -363,7 +363,7 @@ def _still_a_copy(part: dict, path: Path) -> bool:
         part["text_sha"] is not None and hashes.text_sha == part["text_sha"])
 
 
-def _reason(error: Exception) -> str:
+def reason_of(error: Exception) -> str:
     if isinstance(error, OSError):
         return f"Windows refused: {error.strerror or error}"
     return str(error)
@@ -397,15 +397,16 @@ def undo_last(settings: Settings, data: Path) -> UndoSummary:
     journal.mark("undoing")
     summary, backups = UndoSummary(), data / "backups" / journal.id
     for number in [LINKS, *reversed(range(len(journal.header["jobs"])))]:
-        begun = [a for a in journal.actions(number)]
-        if not begun or journal.jobs.get(number):
+        # A job that failed may still have actions that could not be put back at the time.
+        remaining = [a for a in journal.actions(number) if not a["reverted"]]
+        if not remaining:
             continue
-        path = Path(begun[0]["target"] if number == LINKS else journal.header["jobs"][number]["path"])
+        path = Path(remaining[0]["target"] if number == LINKS else journal.header["jobs"][number]["path"])
         try:
             revert_job(journal, number, backups)
             if number != LINKS:
                 summary.restored.append(path)
         except (Refused, OSError) as error:
-            summary.problems.append((path, _reason(error)))
+            summary.problems.append((path, reason_of(error)))
     journal.mark("undone")
     return summary

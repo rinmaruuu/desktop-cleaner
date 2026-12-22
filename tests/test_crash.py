@@ -64,7 +64,6 @@ def crash_at(monkeypatch):
         step()
 
     monkeypatch.setattr(ops, "checkpoint", step)
-    monkeypatch.setattr(os, "fsync", lambda file: None)     # matters only when the power goes
     monkeypatch.setattr(journal_module.Journal, "_write", write)
 
     def set_step(number):

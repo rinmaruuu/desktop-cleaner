@@ -179,3 +179,8 @@ def test_long_paths(tmp_path, drive):
 def test_drives_are_compared(tmp_path):
     assert ops.same_drive(tmp_path / "a", tmp_path / "b" / "c")
     assert not ops.same_drive(Path("C:/a"), Path("Q:/b"))
+
+
+def test_copy_is_flushed_to_the_disk(file, tmp_path, flushed):
+    ops.copy(file, tmp_path / "to" / "x", content_of(file), "temp")
+    assert len(flushed) == 1

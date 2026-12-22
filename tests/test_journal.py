@@ -69,3 +69,9 @@ def test_journal_that_died_before_its_first_line_is_ignored(tmp_path, journal):
 def test_every_line_is_json(journal):
     journal.done(journal.begin(0, "move", source="ą"))
     assert all(json.loads(x) for x in journal.file.read_text("utf-8").splitlines())
+
+
+def test_every_line_is_flushed_to_the_disk(journal, flushed):
+    before = len(flushed)
+    journal.done(journal.begin(0, "move"))
+    assert len(flushed) == before + 2
