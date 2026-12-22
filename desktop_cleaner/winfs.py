@@ -1,0 +1,47 @@
+"""Thin layer over the Windows file system."""
+
+import ctypes
+import os
+from ctypes import wintypes
+from pathlib import Path
+
+_FOLDERID_DESKTOP = "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}"
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD),
+                ("d4", ctypes.c_ubyte * 8)]
+
+
+def desktop_folder() -> Path:
+    guid, buffer = _GUID(), ctypes.c_wchar_p()
+    ctypes.windll.ole32.CLSIDFromString(ctypes.c_wchar_p(_FOLDERID_DESKTOP), ctypes.byref(guid))
+    result = ctypes.windll.shell32.SHGetKnownFolderPath(
+        ctypes.byref(guid), 0, None, ctypes.byref(buffer))
+    if result != 0:
+        raise OSError(f"Windows did not return the Desktop folder (error {result})")
+    path = Path(buffer.value)
+    ctypes.windll.ole32.CoTaskMemFree(buffer)
+    return path
+
+
+def long(path: Path | str) -> str:
+    """The form that works beyond 260 characters."""
+    text = os.path.abspath(path)
+    if text.startswith("\\\\?\\"):
+        return text
+    if text.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + text[2:]
+    return "\\\\?\\" + text
+
+
+def plain(path: Path | str) -> Path:
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + text[8:])
+    return Path(text.removeprefix("\\\\?\\"))
+
+
+def is_inside(path: Path, folder: Path) -> bool:
+    parent, child = (os.path.normcase(os.path.abspath(p)) for p in (folder, path))
+    return child == parent or child.startswith(parent.rstrip("\\") + "\\")
