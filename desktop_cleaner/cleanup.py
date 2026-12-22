@@ -8,6 +8,7 @@ import shutil
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from desktop_cleaner import guard, ops, winfs
@@ -35,6 +36,7 @@ class Refusal(Exception):
 class Choice:
     proposal: Proposal
     option: int | None      # None: skipped
+    by_owner: bool = False  # the owner changed a proposal that needed no question
 
 
 @dataclass
@@ -96,7 +98,7 @@ def build_jobs(plan: Plan, choices: list[Choice], settings: Settings) -> Jobs:
                 result.left.append((item.path, "you kept it on the Desktop"))
                 continue
             only_leftover = target.leftover and not target.vault
-            if only_leftover and choice.proposal.question:
+            if only_leftover and (choice.proposal.question or choice.by_owner):
                 job.relies_on = [{"path": str(path), "sha": known[path]}
                                  for path in choice.proposal.copies]
             elif only_leftover and choice.proposal.situation != "S3":
@@ -122,7 +124,10 @@ def _job(item: Item, target: Target, settings: Settings, taken: set[str]) -> Job
     destination = target.uni or target.personal
     if target.leftover:
         destination = _free_name(settings.leftovers / item.name, item.kind == "folder", taken)
+    elif destination and os.path.normcase(destination) in taken:
+        destination = _free_name(destination, item.kind == "folder", taken)
     if destination:
+        taken.add(os.path.normcase(destination))
         job.move_to = str(destination)
     if target.vault:
         job.copies.append({"source": str(item.path), "target": str(target.vault),
@@ -435,6 +440,14 @@ def _still_a_copy(part: dict, path: Path, item: Path) -> bool:
 class UndoSummary:
     restored: list[Path] = field(default_factory=list)
     problems: list[tuple[Path, str]] = field(default_factory=list)
+
+
+def undoable(data: Path) -> datetime | None:
+    """When the cleanup that Undo would reverse was started."""
+    journal = Journal.latest(journal_folder(data))
+    if journal is None or journal.marks.get("undone") is True:
+        return None
+    return datetime.strptime(journal.id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
 
 
 def undo_last(settings: Settings, data: Path) -> UndoSummary:

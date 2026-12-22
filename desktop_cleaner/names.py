@@ -10,6 +10,7 @@ _KIND_WORDS = {
     "final", "kopia", "copy", "new", "nowy", "main", "ekran", "zrzut", "zrzuty", "ekranu",
     "screenshot", "diagram", "program", "skrypt", "log", "document", "dokument", "untitled",
     "bez", "nazwy", "scan", "skan", "download", "image", "img", "file", "plik",
+    "kod", "code",
 }
 _GENERIC = _KIND_WORDS - {"sprawozdanie", "sprawozdania", "raport", "report"}
 

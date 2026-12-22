@@ -57,6 +57,7 @@ class Proposal:
     label: str = ""
     copies: list[Path] = field(default_factory=list)
     only_copies: list[str] = field(default_factory=list)
+    subject: str = ""
     new_folder: Path | None = None      # lab folder to create in the vault; its name is editable
 
     @property
@@ -83,6 +84,7 @@ class _Decider:
         self.classifier: Classifier = classifier
         self.cache: Cache = cache
         self._reserved: dict[str, Path] = {}
+        self._subjects: dict[Path, str] = {}
 
     def run(self) -> list[Proposal]:
         proposals, files = [], []
@@ -96,6 +98,8 @@ class _Decider:
             else:
                 proposals.append(self._container(item))
         proposals += self._files(files)
+        for proposal in proposals:
+            proposal.subject = self._subjects.get(proposal.items[0].path, "")
         order = {id(item): n for n, item in enumerate(self.items)}
         return sorted(proposals, key=lambda p: min(order[id(i)] for i in p.items))
 
@@ -200,7 +204,9 @@ class _Decider:
             if member.size < 2**20 and PurePath(member.name).suffix.lower() in CODE | {".txt"}:
                 texts.append(read_document(member.name, item.read(member)).text)
         name = item.path.stem if item.kind == "zip" else item.name
-        return self.classifier.guess(name, Document(bool(texts), None, "\n".join(texts)))
+        guess = self.classifier.guess(name, Document(bool(texts), None, "\n".join(texts)))
+        self._subjects[item.path] = guess.subject or ""
+        return guess
 
     def _uni_place(self, item: Item, guess: Guess) -> Path:
         entry = self.vault[guess.subject]
@@ -217,6 +223,7 @@ class _Decider:
 
     def _files(self, files: list[Item]) -> list[Proposal]:
         guesses = {id(i): self.classifier.guess(i.name, self.cache.document(i.path)) for i in files}
+        self._subjects |= {i.path: guesses[id(i)].subject or "" for i in files}
         proposals, rest, new_labs = [], [], defaultdict(list)
         for item in files:
             guess = guesses[id(item)]
