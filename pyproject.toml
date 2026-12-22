@@ -1,0 +1,13 @@
+[project]
+name = "desktop-cleaner"
+version = "0.1.0"
+description = "Tidies a student's Desktop without ever losing a file"
+requires-python = ">=3.12"
+dependencies = ["PySide6", "send2trash", "pypdf"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pyinstaller"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

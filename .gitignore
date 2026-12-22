@@ -13,3 +13,5 @@ build/
 dist/
 *.spec.bak
 screenshots/
+# Settings, cache and output of development runs on real folders
+/local/

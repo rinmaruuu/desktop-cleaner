@@ -1,7 +1,7 @@
 # Progress
 
-**Now:** phase 0, waiting for the owner's OK on `SPEC.md` and `PLAN.md`.
-**Next:** task 1.1. No app code exists yet.
+**Now:** phase 1, task 1.1. The owner approved `SPEC.md` and `PLAN.md` on 2026-12-22.
+**Next:** task 1.2.
 
 ## Done
 
