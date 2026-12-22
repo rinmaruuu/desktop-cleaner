@@ -72,10 +72,10 @@ def alias_in(name: str, alias: str) -> bool:
     if len(alias) > 2:
         return re.search(rf"(?<![a-z]){re.escape(fold(alias))}(?![a-z])", fold(name)) is not None
     # Two-letter subjects are also ordinary Polish words ("po"), so case or a lab must confirm them.
-    if alias in words(name):
+    if re.search(rf"(?<![^\W_]){re.escape(alias)}(?![^\W_])", nfc(name)):
         return True
     short = re.escape(fold(alias))
-    return re.search(rf"(?<![a-z]){short}[\s_-]*lab|lab[\s_-]*\d+[\s_-]*{short}(?![a-z])",
+    return re.search(rf"(?<![a-z0-9]){short}[\s_-]*lab|lab[\s_-]*\d+[\s_-]+{short}(?![a-z0-9])",
                      fold(name)) is not None
 
 

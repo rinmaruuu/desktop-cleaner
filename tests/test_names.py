@@ -95,3 +95,8 @@ def test_fold_and_topic_words():
 ])
 def test_meaningless_names(name, meaningless):
     assert is_meaningless(name) is meaningless
+
+
+@pytest.mark.parametrize("name", ["lab2PO.txt", "lab2SO.txt"])
+def test_short_alias_glued_to_a_number_is_not_a_subject(name):
+    assert not alias_in(name, "PO") and not alias_in(name, "SO")
