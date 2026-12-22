@@ -5,13 +5,10 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from desktop_cleaner import winfs
+from desktop_cleaner import text, winfs
 
-# .sh is left out on purpose: with CRLF a script can fail on Linux, so the copies are not equal.
-TEXT_SUFFIXES = frozenset("""
-    .txt .md .log .csv .c .cc .cpp .cxx .h .hpp .java .py .js .ts .css .html .htm .xml .json .sql
-    .s .asm .a51 .pm .ps1 .ini .yml .yaml .tex
-""".split())
+# With CRLF a shell script can fail on Linux, so there the copies are not equal.
+TEXT_SUFFIXES = text.PLAIN_SUFFIXES - {".sh"}
 _MAX_TEXT = 50 * 2**20
 
 
@@ -85,4 +82,20 @@ class Cache:
         result = compute(path)
         self._db.execute("REPLACE INTO hashes VALUES (?,?,?,?,?)",
                          (key, info.st_size, info.st_mtime_ns, result.sha, result.text_sha))
+        return result
+
+    def document(self, path: Path) -> text.Document:
+        if path.suffix.lower() not in text.SUFFIXES:
+            return text.Document()
+        sha = self.hashes(path).sha
+        row = self._db.execute(
+            "SELECT readable, pages, text FROM documents WHERE sha=? AND version=?",
+            (sha, text.VERSION)).fetchone()
+        if row:
+            return text.Document(bool(row[0]), row[1], row[2])
+        too_big = os.path.getsize(winfs.long(path)) > text.MAX_SIZE
+        data = b"" if too_big else Path(winfs.long(path)).read_bytes()
+        result = text.read_document(path.name, data)
+        self._db.execute("REPLACE INTO documents VALUES (?,?,?,?,?)",
+                         (sha, text.VERSION, result.readable, result.pages, result.text))
         return result

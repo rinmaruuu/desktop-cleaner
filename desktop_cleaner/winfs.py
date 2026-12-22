@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -64,3 +65,28 @@ def is_cloud_only(entry: os.DirEntry) -> bool:
 def is_link(entry: os.DirEntry) -> bool:
     # OneDrive marks ordinary downloaded files as reparse points too, so ask for real links.
     return entry.is_symlink() or entry.is_junction()
+
+
+_GENERIC_READ = 0x80000000
+_OPEN_EXISTING = 3
+_SHARING_VIOLATION = 32
+_LOCK_VIOLATION = 33
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                  wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+_kernel32.CreateFileW.restype = wintypes.HANDLE
+_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def is_open_elsewhere(path: Path | str) -> bool:
+    """Asks for exclusive read access: Windows refuses while anyone else has the file open."""
+    # Antivirus and thumbnail readers hold a file only for a moment, so try again before giving up.
+    for wait in (0, 0.05, 0.2):
+        time.sleep(wait)
+        handle = _kernel32.CreateFileW(long(path), _GENERIC_READ, 0, None, _OPEN_EXISTING, 0, None)
+        if handle != wintypes.HANDLE(-1).value:
+            _kernel32.CloseHandle(handle)
+            return False
+        if ctypes.get_last_error() not in (_SHARING_VIOLATION, _LOCK_VIOLATION):
+            return False
+    return True
