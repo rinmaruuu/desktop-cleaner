@@ -45,3 +45,22 @@ def plain(path: Path | str) -> Path:
 def is_inside(path: Path, folder: Path) -> bool:
     parent, child = (os.path.normcase(os.path.abspath(p)) for p in (folder, path))
     return child == parent or child.startswith(parent.rstrip("\\") + "\\")
+
+
+_OFFLINE = 0x1000
+_RECALL_ON_OPEN = 0x40000
+_RECALL_ON_DATA_ACCESS = 0x400000
+
+
+def _attributes(entry: os.DirEntry) -> int:
+    return entry.stat(follow_symlinks=False).st_file_attributes
+
+
+def is_cloud_only(entry: os.DirEntry) -> bool:
+    """Reading such a file would download it."""
+    return bool(_attributes(entry) & (_OFFLINE | _RECALL_ON_OPEN | _RECALL_ON_DATA_ACCESS))
+
+
+def is_link(entry: os.DirEntry) -> bool:
+    # OneDrive marks ordinary downloaded files as reparse points too, so ask for real links.
+    return entry.is_symlink() or entry.is_junction()
