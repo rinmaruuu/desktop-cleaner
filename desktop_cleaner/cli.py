@@ -16,7 +16,9 @@ def default_data_folder() -> Path:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="desktop_cleaner")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--data", type=Path, default=default_data_folder(), dest="window_data",
+                        help="folder for the settings, journal and backups (default: %(default)s)")
+    commands = parser.add_subparsers(dest="command", help="without a command the window opens")
     plan = commands.add_parser("plan", help="scan and print the proposed plan; changes nothing")
     plan.add_argument("--data", type=Path, default=default_data_folder(),
                       help="folder for the cache and settings (default: %(default)s)")
@@ -26,6 +28,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
+    if arguments.command is None:
+        from desktop_cleaner.ui.app import run
+        return run(arguments.window_data)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     settings_file = arguments.settings or arguments.data / "settings.json"

@@ -146,6 +146,20 @@ def test_two_files_with_one_edited_name(world):
     assert any("another file" in review.problem(card) for card in review.cards)
 
 
+def test_names_taken_outside_the_vault_are_shown_too(world):
+    world.put(world.desktop, {"SO_Lab8.txt": "so"})
+    world.put(world.uni, {"SO/Lab8/zajete.txt": "other"})
+    world.put(world.settings.personal, {"SO_Lab8.txt": "other"})
+    review = review_of(world)
+    card, = review.ready
+    card.rename("zajete.txt")
+    assert "UNI already has zajete.txt" in card.problem
+    card.choose(labels(card).index("Personal folder"))
+    assert "already has SO_Lab8.txt" in card.problem and not review.can_clean
+    card.rename("SO_Lab8 moje.txt")
+    assert review.can_clean
+
+
 def test_name_of_a_replaced_file_can_not_be_edited(world):
     world.put(world.desktop, {"sprawozdanie_watki.docx": NEW_REPORT})
     card, = review_of(world).cards

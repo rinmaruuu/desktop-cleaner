@@ -12,6 +12,8 @@ Read `SPEC.md`, `LOCAL.md`, `PLAN.md` and `PROGRESS.md` first. `SPEC.md` is the 
 
 ## Run
 - Plan only: `.venv\Scripts\python -m desktop_cleaner plan --settings local\settings.json --data local\data`
+- Window on made-up files, safe to click: `.venv\Scripts\python -m tests.try_window`
+- Pictures of every step, into the ignored `screenshots/`: `.venv\Scripts\python -m tests.walk_window`
 - Tests: `.venv\Scripts\python run_tests.py` (all, in parallel). One file: `.venv\Scripts\python -m pytest tests\test_x.py`
 
 ## Tests

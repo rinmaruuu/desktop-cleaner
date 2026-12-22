@@ -55,7 +55,10 @@ class Settings:
         file = Path(file)
         file.parent.mkdir(parents=True, exist_ok=True)
         temporary = file.with_suffix(".tmp")
-        text = json.dumps(asdict(self), ensure_ascii=False, indent=2, default=str)
+        data = asdict(self)
+        if self.desktop == winfs.desktop_folder():
+            del data["desktop"]     # Windows can move it, for example to OneDrive
+        text = json.dumps(data, ensure_ascii=False, indent=2, default=str)
         temporary.write_text(text, "utf-8")
         os.replace(temporary, file)
 

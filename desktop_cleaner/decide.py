@@ -272,7 +272,7 @@ class _Decider:
             return None
         old = max(found, key=lambda c: (fold(c.path.name) == fold(name), c.mtime))
         newer = item.mtime > old.mtime
-        reason = (f"{self._short(old.path.parent)} has another version. Desktop: "
+        reason = (f"There is another version in {self._short(old.path.parent)}. Desktop: "
                   f"{_date(item.mtime)}, {_size(item.size)}. Vault: {_date(old.mtime)}, "
                   f"{_size(old.size)}. The {'Desktop' if newer else 'vault'} file is newer")
         entry = next((e for e in self.vault.values() if winfs.is_inside(old.path, e.folder)), None)

@@ -1,7 +1,7 @@
 # Progress
 
-**Now:** phase 2 is finished, waiting for the owner's OK.
-**Next:** phase 3, the window.
+**Now:** phase 3 is finished, waiting for the owner's OK.
+**Next:** phase 4, packaging, second review, first push, first real cleanup. Each of the last three only after the owner says yes.
 
 ## Done
 
@@ -10,6 +10,8 @@
 - **1.12** Run on the real Desktop: one question, 0.9 s, names, sizes and times unchanged.
 - **2.1–2.9** Cleanup, journal, vault guard, index links, undo, crash recovery, Recycle Bin.
 - **2.10** Independent review: 3 critical, 6 high, 10 medium and 6 low findings, all fixed. Each has a test in `tests/test_safety.py`. 481 tests pass.
+
+- **3.1–3.9** The window: start, settings, scan, questions with previews, certain proposals, remembered answers, summary, undo, Recycle Bin, interrupted cleanup. 567 tests pass. Pictures of every step at 980×760 and 560×460 checked by eye.
 
 ## Code map
 
@@ -23,9 +25,12 @@
 | `cleanup` | Runs the answered plan, one job per Desktop item; `run_cleanup`, `finish_cleanup`, `undo_last`, `pending` |
 | `ops` | The only code that changes the owner's files |
 | `journal`, `undo` | What was intended and done; putting it back |
+| `review`, `remember` | The owner's answers and edited names; answers kept for next time. No Qt |
+| `ui/window`, `ui/cards`, `ui/preview`, `ui/settings_page` | Pages of the window |
+| `ui/app`, `ui/work`, `ui/style` | One copy of the app, work beside the window, look |
 | `guard`, `notes`, `recycle` | State of the vault's Git, links in index notes, Recycle Bin limits |
 
-`tests/world.py` builds the main test case. `Proposal`, `Option` and `Target` in `decide.py` are what phase 2 executes and phase 3 shows.
+`tests/world.py` builds the main test case. `Proposal`, `Option` and `Target` in `decide.py` are what the cleanup executes and the window shows.
 
 ## Checked on real documents (scripts in `local/`, not committed)
 
@@ -48,11 +53,16 @@
 - If the owner's file can't come back in an undo, its vault copy stays too.
 - Index links are added after all files, as a job of their own.
 - The Recycle Bin is refused also when it is too full, because Windows would then delete older things from it.
+- A remembered answer that makes a leftover or replaces a newer file is never applied on its own: it only marks the recommended button.
+- A remembered answer is saved when **Clean up** is clicked, not before.
+- Previews read a file into memory and close it, so an open preview never blocks a move.
+- An interrupted cleanup hides Settings until it is finished or undone.
 - Identical files that are both on the Desktop, such as `a.pdf` and `a (1).pdf`, share one card like S9.
 
 ## Open problems
 
 - A move between drives does not keep the creation time or special permissions of a file. Contents, modification time, attributes and extra streams are kept.
 - **For the owner:** by S4 a folder where only `main.exe` or an empty file has no copy is a question, although such a file alone would be junk. Should junk inside folders and ZIPs count as known?
-- The owner has not chosen the personal folder yet. Needed in phase 3.
+- The personal folder is proposed as `Documents\From Desktop`. The owner can change it on first start.
+- The real Recycle Bin has never been used, only a stand-in.
 - `gh` is not installed. Before the first push the owner creates the empty public repository and approves the list of files.

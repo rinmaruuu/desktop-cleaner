@@ -2,6 +2,9 @@ import os
 
 import pytest
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")      # no windows pop up during the tests
+os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
+
 from tests.world import World
 
 

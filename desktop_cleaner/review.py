@@ -42,6 +42,7 @@ class Card:
         self.is_question = proposal.question and not self.remembered
         self.chosen: int | None = None if self.is_question else self.recommended
         self.skipped = False
+        self._before_skip = self.chosen
         self._name: str | None = None
         self._folder: str | None = None
         self._add_options()
@@ -65,7 +66,12 @@ class Card:
         self._name = self._folder = None
 
     def skip(self) -> None:
+        self._before_skip = self.chosen
         self.chosen, self.skipped = None, True
+
+    def restore(self) -> None:
+        """Takes back `skip`, keeping the answer and the edited names."""
+        self.chosen, self.skipped = self._before_skip, False
 
     @property
     def answered(self) -> bool:
@@ -158,6 +164,11 @@ class Card:
             for path in _vault_paths(target):
                 if path != target.replaces and ops.exists(path):
                     return f"The vault already has {path.name} in {path.parent.name}"
+            # The plan has already dealt with the names it proposed itself.
+            if self._name is not None or self.chosen >= len(self.proposal.options):
+                for place, path in (("UNI", target.uni), ("The personal folder", target.personal)):
+                    if path and ops.exists(path):
+                        return f"{place} already has {path.name} in {path.parent.name}"
         return ""
 
     # The result
