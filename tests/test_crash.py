@@ -10,7 +10,7 @@ from desktop_cleaner import ops
 from desktop_cleaner.cleanup import build_jobs, finish_cleanup, pending, run_cleanup, undo_last
 from desktop_cleaner.journal import Journal
 from desktop_cleaner.settings import Subject
-from tests.cleaning import answer, contents, data_folder, owner_files, plan_for
+from tests.cleaning import answer, data_folder, look, owner_files, plan_for
 from tests.documents import docx
 from tests.world import SO_NOTE
 
@@ -96,10 +96,6 @@ def without_note_time(files):
             for path, state in files.items()}
 
 
-def no_temporary_files(world):
-    return not [p for p in world.root.rglob("~dc-*")]
-
-
 @pytest.mark.parametrize("part", range(PARTS))
 @pytest.mark.parametrize("ending", ["undo", "finish and undo", "undo interrupted"])
 def test_crash_at_every_step(small, drives, crash_at, tmp_path, part, ending):
@@ -109,7 +105,7 @@ def test_crash_at_every_step(small, drives, crash_at, tmp_path, part, ending):
     jobs = build_jobs(plan, answer(plan, {
         "wakacje": "Personal folder", "raport_muteksy.docx": "Replace"}), world.settings)
     assert len(jobs.jobs) == 4
-    before, all_contents = owner_files(world), contents(world.root)
+    before, all_contents, _ = look(world)
     shutil.copytree(world.root, tmp_path / "saved")
 
     run_cleanup(jobs, world.settings, data)
@@ -122,30 +118,33 @@ def test_crash_at_every_step(small, drives, crash_at, tmp_path, part, ending):
         if not attempt(crash_at, number, lambda: run_cleanup(jobs, world.settings, data)):
             break
         crashes += 1
-        assert all_contents <= contents(world.root), f"content lost at step {number}"
-        if not list(data.glob("journal/*.jsonl")) or Journal.latest(data / "journal") is None:
-            assert owner_files(world) == before
+        files, found, _ = look(world)
+        assert all_contents <= found, f"content lost at step {number}"
+        if Journal.latest(data / "journal") is None:
+            assert files == before
             continue
         if pending(data) is None:       # stopped after the very last line
-            assert without_note_time(owner_files(world)) == finished
+            assert without_note_time(files) == finished
             if ending.startswith("finish"):
                 continue
         if ending.startswith("finish"):
             summary = finish_cleanup(world.settings, data)
-            assert without_note_time(owner_files(world)) == finished, f"not finished after step {number}"
+            files, found, unfinished = look(world)
+            assert without_note_time(files) == finished, f"not finished after step {number}"
             assert len(summary.moved) == 4
-            assert no_temporary_files(world) and pending(data) is None
-            assert all_contents <= contents(world.root)
+            assert not unfinished and pending(data) is None
+            assert all_contents <= found
         if ending == "undo interrupted":
             again = number * 7 % 40
             attempt(crash_at, again, lambda: undo_last(world.settings, data))
-            assert all_contents <= contents(world.root), f"content lost at {number}, {again}"
+            assert all_contents <= look(world)[1], f"content lost at {number}, {again}"
         if not (ending == "undo interrupted" and pending(data) is None):
             result = undo_last(world.settings, data)
             assert result.problems == [], f"step {number}"
-        assert owner_files(world) == before, f"not undone after step {number}"
-        assert no_temporary_files(world)
-        assert all_contents <= contents(world.root)
+        files, found, unfinished = look(world)
+        assert files == before, f"not undone after step {number}"
+        assert not unfinished
+        assert all_contents <= found
         assert pending(data) is None
     assert crashes > 15
 

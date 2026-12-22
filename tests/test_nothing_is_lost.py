@@ -8,7 +8,7 @@ import pytest
 
 from desktop_cleaner import ops
 from desktop_cleaner.cleanup import build_jobs, run_cleanup, undo_last
-from tests.cleaning import Choice, clean, contents, data_folder, owner_files, plan_for
+from tests.cleaning import Choice, clean, contents, data_folder, look, plan_for
 from tests.documents import archive, docx, pdf
 from tests.world import CODE, OLD_CODE, PO_TASK, SEMAPHORES
 
@@ -115,15 +115,15 @@ def test_random_desktop(world, seed, monkeypatch):
 
         monkeypatch.setattr(ops, "move", unreliable)
 
-    before, files = owner_files(world), contents(world.root)
+    before, files, _ = look(world)
     # Protected entries are not mentioned at all.
     protected = {n for n in os.listdir(world.desktop) if n == "UNI" or n.startswith("~$")
                  or n.endswith(".lnk")}
     originals = set(os.listdir(world.desktop)) - protected
     summary = run_cleanup(jobs, world.settings, data_folder(world))
 
-    after = owner_files(world)
-    assert files <= contents(world.root)
+    after, found, _ = look(world)
+    assert files <= found
     moved, left = {m.path.name for m in summary.moved}, {p.name for p, _ in summary.left}
     assert not moved & left and originals <= moved | left | {"dodany.txt"} | {
         n for n in originals if n.startswith("nowa ")}
@@ -143,9 +143,8 @@ def test_random_desktop(world, seed, monkeypatch):
         monkeypatch.setattr(ops, "move", original)
     result = undo_last(world.settings, data_folder(world)) if jobs.jobs else None
     assert not result or result.problems == []
-    assert owner_files(world) == before
-    assert files <= contents(world.root)
-    assert not list(world.root.rglob("~dc-*"))
+    restored, found, unfinished = look(world)
+    assert restored == before and files <= found and not unfinished
 
 
 def assert_leftovers_have_copies(world, jobs, summary):

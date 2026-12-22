@@ -44,6 +44,14 @@ def contents(folder: Path) -> set[str]:
     return {hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.rglob("*") if p.is_file()}
 
 
+def look(world) -> tuple[dict, set[str], list[str]]:
+    """The owner's files, all contents and the app's unfinished copies, read only once."""
+    everything = world.snapshot()
+    return ({path: state for path, state in everything.items() if not path.startswith("AppData")},
+            {hashlib.sha256(state[0]).hexdigest() for state in everything.values() if state},
+            [path for path in everything if "~dc-" in path])
+
+
 def owner_files(world) -> dict:
     """The snapshot without the app's own data folder."""
     return {path: state for path, state in world.snapshot().items()
