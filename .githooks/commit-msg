@@ -1,0 +1,6 @@
+#!/bin/sh
+. "$(dirname "$0")/private-words.sh"
+if has_private_word < "$1"; then
+    echo "BLOCKED: private words found in the commit message." >&2
+    exit 1
+fi

@@ -1,0 +1,15 @@
+# Private: never committed
+LOCAL.md
+.private-words
+PROMPT_*.md
+.claude/
+
+# Environment and build output
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.spec.bak
+screenshots/
