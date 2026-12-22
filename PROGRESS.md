@@ -1,7 +1,7 @@
 # Progress
 
-**Now:** phase 3 is finished, waiting for the owner's OK.
-**Next:** phase 4, packaging, second review, first push, first real cleanup. Each of the last three only after the owner says yes.
+**Now:** phase 4 is built and reviewed. The owner has to approve two things: the first push and the first real cleanup.
+**Next:** the owner creates the empty public repository `desktop-cleaner` and approves the list of files; then push. Separately, 4.7 the first real cleanup.
 
 ## Done
 
@@ -12,6 +12,10 @@
 - **2.10** Independent review: 3 critical, 6 high, 10 medium and 6 low findings, all fixed. Each has a test in `tests/test_safety.py`. 481 tests pass.
 
 - **3.1–3.9** The window: start, settings, scan, questions with previews, certain proposals, remembered answers, summary, undo, Recycle Bin, interrupted cleanup. 567 tests pass. Pictures of every step at 980×760 and 560×460 checked by eye.
+
+- **4.1–4.4** Packaged app: opens in 1.8 s without a terminal. A scan of the real folders changed nothing on the Desktop or in the vault. Start menu shortcut and real settings created from the owner's terminal. README.
+- **4.5** Second independent review: no critical, 2 high, 4 medium and 12 low findings, all fixed. Each has a test in `tests/test_second_review.py`. 619 tests pass. 240 random crash sequences on the final code lost nothing.
+- **4.6** The whole Git history holds no private word.
 
 ## Code map
 
@@ -57,12 +61,17 @@
 - A remembered answer is saved when **Clean up** is clicked, not before.
 - Previews read a file into memory and close it, so an open preview never blocks a move.
 - An interrupted cleanup hides Settings until it is finished or undone.
+- Journals are numbered; the time in their names is only for people.
+- A cleanup that moved nothing does not count as the last one for Undo.
+- A new lab folder in the vault is always a question, even if a similar answer was remembered.
+- A name typed by the owner that is taken is shown as a problem, not numbered silently.
 - Identical files that are both on the Desktop, such as `a.pdf` and `a (1).pdf`, share one card like S9.
 
 ## Open problems
 
 - A move between drives does not keep the creation time or special permissions of a file. Contents, modification time, attributes and extra streams are kept.
 - **For the owner:** by S4 a folder where only `main.exe` or an empty file has no copy is a question, although such a file alone would be junk. Should junk inside folders and ZIPs count as known?
-- The personal folder is proposed as `Documents\From Desktop`. The owner can change it on first start.
+- **For the owner:** the personal folder is set to `Documents\From Desktop`, not confirmed yet. It can be changed in Settings.
+- After a crash, an edit made inside one of the app's unfinished `~dc-….part` folders ends up in the backup folder, not back on the Desktop.
 - The real Recycle Bin has never been used, only a stand-in.
 - `gh` is not installed. Before the first push the owner creates the empty public repository and approves the list of files.
