@@ -1,3 +1,4 @@
+import lzma
 import os
 import zipfile
 import zlib
@@ -87,10 +88,11 @@ def scan_desktop(settings: Settings, cache: Cache,
     result = DesktopScan()
     with os.scandir(winfs.long(settings.desktop)) as entries:
         entries = sorted(entries, key=lambda e: e.name.casefold())
-    own = {os.path.normcase(p) for p in (settings.uni, settings.leftovers)}
+    own = {os.path.normcase(winfs.real(p)) for p in (settings.uni, settings.leftovers)}
+    desktop = winfs.real(settings.desktop)
     for entry in entries:
         path = winfs.plain(entry.path)
-        if os.path.normcase(path) in own or _is_protected(entry.name):
+        if os.path.normcase(desktop / entry.name) in own or _is_protected(entry.name):
             continue
         progress(path)
         try:
@@ -106,11 +108,8 @@ def _reason(error: Exception) -> str:
 
 
 def _is_protected(name: str) -> bool:
-    return _is_system(name) or name.lower().endswith(SHORTCUTS)
-
-
-def _is_system(name: str) -> bool:
-    return name.lower() == "desktop.ini" or name.startswith("~$")
+    return name.lower() == "desktop.ini" or name.startswith("~$") or \
+        name.lower().endswith(SHORTCUTS)
 
 
 def _check(entry: os.DirEntry):
@@ -151,7 +150,7 @@ def _collect(folder: str, prefix: str, item: Item, cache: Cache):
             continue
         if entry.name.lower().endswith(SHORTCUTS):
             item.has_shortcut = True
-        if _is_protected(entry.name):
+        if entry.name.lower() == "desktop.ini" or entry.name.lower().endswith(SHORTCUTS):
             continue
         item.project |= entry.name.lower().endswith(PROJECT_SUFFIXES)
         info = entry.stat()
@@ -178,7 +177,7 @@ def _zip_members(path: Path, archive_name: str = "") -> list[Member]:
                            digest(info.filename, archive.read(info)), archive_name)
                     for info in files]
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError,
-            OSError, ValueError) as error:
+            OSError, ValueError, lzma.LZMAError) as error:
         raise _BadArchive("the ZIP is damaged or can't be read") from error
 
 

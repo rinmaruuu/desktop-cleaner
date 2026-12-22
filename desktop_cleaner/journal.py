@@ -66,6 +66,9 @@ class Journal:
         self._write({"begin": {"n": n, "job": job, "op": op, **details}})
         return self._actions[n]
 
+    def created(self, action: dict, identity: list[int]) -> None:
+        self._write({"created": action["n"], "id": identity})
+
     def done(self, action: dict) -> None:
         self._write({"done": action["n"]})
 
@@ -88,7 +91,7 @@ class Journal:
     def _write(self, record: dict) -> None:
         line = json.dumps(record, ensure_ascii=False) + "\n"
         with self.file.open("ab") as file:
-            file.write(line.encode("utf-8"))
+            file.write(line.encode("utf-8", "surrogatepass"))
             file.flush()
             os.fsync(file.fileno())
         if "header" not in record:
@@ -97,6 +100,8 @@ class Journal:
     def _apply(self, record: dict) -> None:
         if "begin" in record:
             self._actions.append({**record["begin"], "done": False, "reverted": False})
+        elif "created" in record:
+            self._actions[record["created"]]["created"] = record["id"]
         elif "done" in record:
             self._actions[record["done"]]["done"] = True
         elif "reverted" in record:

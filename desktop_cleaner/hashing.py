@@ -37,6 +37,11 @@ def compute(path: Path | str) -> Hashes:
         return Hashes(hashlib.file_digest(file, "sha256").hexdigest())
 
 
+def _has_surrogates(text: str) -> bool:
+    """Windows allows such names, sqlite does not."""
+    return any("\ud800" <= c <= "\udfff" for c in text)
+
+
 class Cache:
     """Speeds up scans. Never proof that a file is unchanged: hash again before moving anything."""
 
@@ -74,6 +79,8 @@ class Cache:
     def hashes(self, path: Path) -> Hashes:
         info = os.stat(winfs.long(path))
         key = os.path.normcase(winfs.plain(path))
+        if _has_surrogates(key):
+            return compute(path)
         row = self._db.execute(
             "SELECT sha, text_sha FROM hashes WHERE path=? AND size=? AND mtime=?",
             (key, info.st_size, info.st_mtime_ns)).fetchone()

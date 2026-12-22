@@ -13,8 +13,9 @@ from pathlib import Path
 from send2trash import send2trash
 
 from desktop_cleaner import ops, winfs
-from desktop_cleaner.cleanup import Refusal, pending, reason_of
+from desktop_cleaner.cleanup import Refusal, pending
 from desktop_cleaner.settings import Settings
+from desktop_cleaner.undo import reason_of
 
 _SETTINGS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"
 _POLICIES = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"

@@ -1,9 +1,11 @@
 """The only code that changes the owner's files. Nothing here overwrites or deletes, except
 the source of a move between drives once its copy is verified."""
 
+import hashlib
 import os
 import shutil
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 from desktop_cleaner import winfs
@@ -63,10 +65,26 @@ def content_of(path: Path) -> Content:
     return {"files": files, "folders": folders}
 
 
-def copy(source: Path, target: Path, sha: str, temporary: str) -> None:
+def file_id(path: Path) -> list[int]:
+    """Stays the same when the file or folder is renamed on its drive."""
+    info = os.stat(winfs.long(path))
+    return [info.st_dev, info.st_ino]
+
+
+def _ignore(identity: list[int]) -> None:
+    pass
+
+
+# `created` is told the identity of the new file or folder just before it gets its final name.
+# Undo relies on it to tell what the app made from what someone else put there.
+
+def copy(source: Path, target: Path, sha: str, temporary: str,
+         created: Callable[[list[int]], None] = _ignore) -> None:
     """Copies one file. `target` appears only when it is complete and verified."""
     if exists(target):
         raise Refused(f"{target} already exists")
+    if not exists(source):
+        raise Refused(f"{source} is no longer there")
     part = target.with_name(temporary)
     try:
         discard(part)       # left by a crash
@@ -76,38 +94,74 @@ def copy(source: Path, target: Path, sha: str, temporary: str) -> None:
             writer.flush()
             os.fsync(writer.fileno())
         checkpoint()
-        shutil.copystat(winfs.long(source), winfs.long(part))
+        _copy_extras(source, part)
         if file_sha(part) != sha:
             raise Refused("changed since the scan, or the copy failed")
-        _rename(part, target)
+        created(file_id(part))
+        rename(part, target)
     except (OSError, Refused):
         discard(part)
         raise
 
 
-def move(source: Path, target: Path, content: Content, temporary: str) -> None:
+def _copy_extras(source: Path, target: Path) -> None:
+    """Extra streams, times and attributes of a file or folder."""
+    for name in winfs.extra_streams(source):
+        try:
+            _copy_stream(source, target, name)
+        except OSError:
+            # The mark of a downloaded file is not the owner's data. Anything else may be.
+            if name != ":Zone.Identifier":
+                raise Refused(f"has extra data ({name}) that can't be kept there") from None
+    shutil.copystat(winfs.long(source), winfs.long(target))
+    winfs.copy_attributes(source, target)
+
+
+def _copy_stream(source: Path, target: Path, name: str) -> None:
+    with open(winfs.long(source) + name, "rb") as reader:
+        data = reader.read()
+    with open(winfs.long(target) + name, "wb") as writer:
+        writer.write(data)
+
+
+def move(source: Path, target: Path, content: Content, temporary: str,
+         created: Callable[[list[int]], None] = _ignore) -> None:
     if exists(target):
         raise Refused(f"{target} already exists")
     if same_drive(source, target.parent):
-        _rename(source, target)
-    elif isinstance(content, str):
-        copy(source, target, content, temporary)
-        remove_source(source, content, target)
+        rename(source, target)
+        return
+    if isinstance(content, str):
+        copy(source, target, content, temporary, created)
     else:
-        _copy_folder(source, target, content, temporary)
-        remove_source(source, content, target)
+        _copy_folder(source, target, content, temporary, created)
+    remove_source(source, content, target)
 
 
-def _rename(source: Path, target: Path) -> None:
+def rename(source: Path, target: Path) -> None:
     checkpoint()
     try:
-        os.rename(winfs.long(source), winfs.long(target))      # on Windows refuses to overwrite
+        winfs.rename(source, target)
     except FileExistsError:
         raise Refused(f"{target} already exists") from None
     checkpoint()
 
 
-def _copy_folder(source: Path, target: Path, content: dict, temporary: str) -> None:
+def make_folder(path: Path, temporary: str,
+                created: Callable[[list[int]], None] = _ignore) -> None:
+    part = path.with_name(temporary)
+    try:
+        checkpoint()
+        os.mkdir(winfs.long(part))
+        created(file_id(part))
+        rename(part, path)
+    except (OSError, Refused):
+        remove_empty_folder(part)
+        raise
+
+
+def _copy_folder(source: Path, target: Path, content: dict, temporary: str,
+                 created: Callable[[list[int]], None]) -> None:
     part = target.with_name(temporary)
     try:
         discard(part)
@@ -117,12 +171,21 @@ def _copy_folder(source: Path, target: Path, content: dict, temporary: str) -> N
             os.mkdir(winfs.long(part / folder))
         for name, sha in content["files"].items():
             copy(source / name, part / name, sha, temporary)
+        copy_folder_extras(source, part, content)
         if content_of(source) != content:
             raise Refused("changed since the scan")
-        _rename(part, target)
+        created(file_id(part))
+        rename(part, target)
     except (OSError, Refused):
         discard(part)
         raise
+
+
+def copy_folder_extras(source: Path, target: Path, content: dict) -> None:
+    # Deepest first, because every change inside a folder touches its time.
+    for folder in sorted(content["folders"], key=len, reverse=True):
+        _copy_extras(source / folder, target / folder)
+    _copy_extras(source, target)
 
 
 def remove_source(source: Path, content: Content, verified: Path) -> None:
@@ -130,33 +193,42 @@ def remove_source(source: Path, content: Content, verified: Path) -> None:
     if content_of(verified) != content:
         raise Refused("the copy on the other drive is not complete")
     if isinstance(content, str):
-        if file_sha(source) != content:
-            raise Refused("changed while it was being moved")
-        _remove_file(source)
+        _remove_file(source, content)
         return
+    if content_of(source) != content:
+        raise Refused("changed while the folder was being moved")
     for name, sha in content["files"].items():
-        if exists(source / name):
-            if file_sha(source / name) != sha:
-                raise Refused(f"{name} changed while the folder was being moved")
-            _remove_file(source / name)
+        _remove_file(source / name, sha)
     # Only empty folders can be removed, so a file added meanwhile stays.
     for folder in sorted(content["folders"], key=len, reverse=True):
-        if exists(source / folder):
-            remove_empty_folder(source / folder)
+        remove_empty_folder(source / folder)
     if not remove_empty_folder(source):
         raise Refused("changed while the folder was being moved")
 
 
-def _remove_file(path: Path) -> None:
+def _remove_file(path: Path, sha: str) -> None:
+    """Checks and removes in one go: nobody can save the file in between."""
     checkpoint()
-    os.chmod(winfs.long(path), stat.S_IWRITE | stat.S_IREAD)
-    os.remove(winfs.long(path))
+    long = winfs.long(path)
+    read_only = os.stat(long).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+    if read_only:
+        os.chmod(long, stat.S_IWRITE | stat.S_IREAD)
+    removed = False
+    try:
+        with winfs.held_for_removal(path) as (file, remove):
+            if hashlib.file_digest(file, "sha256").hexdigest() != sha:
+                raise Refused(f"{path.name} changed while it was being moved")
+            remove()
+            removed = True
+    finally:
+        if read_only and not removed:
+            os.chmod(long, stat.S_IREAD)
     checkpoint()
 
 
-def write_note(path: Path, data: bytes, expected_sha: str, temporary: str) -> None:
+def replace_note(path: Path, data: bytes, expected_sha: str, temporary: str) -> None:
     """The one place where a file is replaced: an index note, after its backup is made."""
-    part = path.with_name(temporary)
+    part, old = path.with_name(temporary), path.with_name(old_name(temporary))
     try:
         discard(part)
         checkpoint()
@@ -165,20 +237,42 @@ def write_note(path: Path, data: bytes, expected_sha: str, temporary: str) -> No
             file.flush()
             os.fsync(file.fileno())
         checkpoint()
-        # As late as possible: Obsidian may be saving the same note.
-        if file_sha(path) != expected_sha:
+        if exists(old) or file_sha(path) != expected_sha:
             raise Refused(f"{path.name} has changed")
-        os.replace(winfs.long(part), winfs.long(path))
+        winfs.replace_file(path, part, old)
         checkpoint()
     except (OSError, Refused):
+        if not exists(path) and exists(old):
+            rename(old, path)
         discard(part)
         raise
+    # Obsidian may have saved the note at the very last moment.
+    if file_sha(old) != expected_sha:
+        rename(path, part)
+        rename(old, path)
+        discard(part)
+        raise Refused(f"{path.name} has changed")
+    discard(old)
+    checkpoint()
+
+
+def old_name(temporary: str) -> str:
+    return temporary.replace(".part", ".old.part")
 
 
 def remove_empty_folder(path: Path) -> bool:
     checkpoint()
+    long = winfs.long(path)
     try:
-        os.rmdir(winfs.long(path))
+        read_only = os.stat(long).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+        if read_only:
+            os.chmod(long, stat.S_IWRITE | stat.S_IREAD)
+        try:
+            os.rmdir(long)
+        except OSError:
+            if read_only:
+                os.chmod(long, stat.S_IREAD)
+            raise
     except OSError:
         return False
     checkpoint()
@@ -186,7 +280,7 @@ def remove_empty_folder(path: Path) -> bool:
 
 
 def discard(part: Path) -> None:
-    """Removes the app's own unfinished copy. Its source is still in place."""
+    """Removes the app's own unfinished copy. The caller knows that its source is in place."""
     long = winfs.long(part)
     if os.path.isdir(long):
         shutil.rmtree(long, onexc=_writable_and_retry)

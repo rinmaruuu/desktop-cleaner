@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 
+from desktop_cleaner.cleanup import pending
 from desktop_cleaner.hashing import Cache
 from desktop_cleaner.plan import PlacesError, make_plan
 from desktop_cleaner.report import format_plan
@@ -26,12 +27,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8")
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     settings_file = arguments.settings or arguments.data / "settings.json"
     try:
         settings = Settings.load(settings_file)
     except (OSError, ValueError, TypeError) as error:
         print(f"Can't read the settings in {settings_file}: {error}", file=sys.stderr)
+        return 1
+    if pending(arguments.data):
+        print("The last cleanup was interrupted. Finish or undo it before a new scan",
+              file=sys.stderr)
         return 1
     with Cache(arguments.data / "cache.db") as cache:
         try:

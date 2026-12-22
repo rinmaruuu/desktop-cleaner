@@ -30,7 +30,9 @@ def add_links(text: str, requests: list[LinkRequest],
             continue
         rows = _matching_rows(lines, request, lab_words)
         number, header = rows[0] if len(rows) == 1 else (None, None)
-        line = _with_link(lines[number], header, request) if rows and number is not None else None
+        if number is not None and _is_linked(lines[number], PurePosixPath(request.path).name):
+            continue        # a short link in the right row
+        line = _with_link(lines[number], header, request) if number is not None else None
         if line is None or re.search(r"[#^\[\]|]", request.path):
             missing.append(request)
         else:

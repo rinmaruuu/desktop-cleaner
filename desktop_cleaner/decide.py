@@ -231,7 +231,9 @@ class _Decider:
             if self._needs_new_lab(guess):
                 new_labs[guess.subject, guess.lab, guess.variant].append(item)
             elif guess.clear:
-                proposals.append(self._university(item, guess))
+                name = self._better_name(item, guess, self.vault[guess.subject])
+                proposals.append(self._same_name(item, guess, name)
+                                 or self._university(item, guess))
             elif guess.university or _is_screenshot(item):
                 proposals.append(self._unclear(item, guess.reason, guess))
             else:
@@ -251,16 +253,17 @@ class _Decider:
             options.insert(0, Option("UNI", [Target(uni=self._uni_place(item, guess))]))
         return Proposal([item], "S7", f"{reason}. {guess.reason}", options, question=not guess.clear)
 
-    def _same_name(self, item: Item, guess: Guess) -> Proposal | None:
+    def _same_name(self, item: Item, guess: Guess, name: str = "") -> Proposal | None:
+        name = name or item.name
         if guess.clear and not self._needs_new_lab(guess):
             folders = {f for f, _ in self._vault_folders(guess)}
             found = [c for c in self.index.files if c.path.parent in folders]
         else:
             found = [c for c in self.index.files if c.place == "vault"]
-        found = [c for c in found if same_name(c.path.name, item.name)]
-        if len(found) != 1:
+        found = [c for c in found if same_name(c.path.name, name)]
+        if len({c.path.parent for c in found}) != 1:
             return None
-        old = found[0]
+        old = max(found, key=lambda c: (fold(c.path.name) == fold(name), c.mtime))
         newer = item.mtime > old.mtime
         reason = (f"{self._short(old.path.parent)} has another version. Desktop: "
                   f"{_date(item.mtime)}, {_size(item.size)}. Vault: {_date(old.mtime)}, "
@@ -272,7 +275,7 @@ class _Decider:
         uni = None
         if entry and entry.is_recent(number):
             folder = self._uni_folder(entry, number, lab.variant if lab else guess.variant, None)
-            uni = self._free(folder / item.name, item)
+            uni = self._free(folder / name, item)
         leftover = uni is None
         options = [
             Option("Replace", [Target(vault=old.path, replaces=old.path, uni=uni,
@@ -334,17 +337,19 @@ class _Decider:
         everything = items + scans
         # The guess is shared: one of the names may say more than the others.
         guess = max((guesses[id(i)] for i in items), key=lambda g: (g.clear, g.lab is not None))
-        options = []
+        options, claimed = [], set()
         for kept in everything:
             # Only one of them is kept, so all may claim the same name.
             for path in [p for p, owner in self._reserved.items()
                          if owner in {i.path for i in everything}]:
+                claimed.add(path)
                 del self._reserved[path]
             place = self._university(kept, guess).options[0].targets[0] \
                 if guess.clear and not self._needs_new_lab(guess) \
                 and len(self._vault_folders(guess)) == 1 else Target()
             options.append(Option(f"Keep {kept.name}", [
                 place if i is kept else Target(leftover=True) for i in everything]))
+        self._reserved |= dict.fromkeys(claimed, everything[0].path)
         options.append(Option("Keep all on the Desktop", [Target() for _ in everything]))
         best = max(range(len(items)), key=lambda n: (
             not is_meaningless(items[n].name), items[n].mtime, items[n].size))
@@ -380,20 +385,26 @@ class _Decider:
             (lab.number for lab in entry.labs), default=None) \
             if entry.subject.order == "number" else None
         folders = self._vault_folders(guess)
+        uni_folders = [Lab(number, guess.variant, f).folder_for_task(guess.task)
+                       for f in entry.uni_folders(number, guess.variant)] \
+            if entry.is_recent(number) else [None]
+        name = self._better_name(item, guess, entry)
         options = []
         for folder, _ in folders:
-            name = self._better_name(item, guess, entry)
-            uni = None
-            if entry.is_recent(number):
-                uni = self._free(
-                    self._uni_folder(entry, number, guess.variant, guess.task) / name, item)
-            options.append(Option(
-                folder.name if len(folders) > 1 else "Vault + UNI" if uni else "Vault",
-                [Target(vault=self._free(folder / name, item), uni=uni, leftover=uni is None)]))
+            for uni_folder in uni_folders:
+                uni = self._free(uni_folder / name, item) if uni_folder else None
+                label = "Vault + UNI" if uni else "Vault"
+                if len(uni_folders) > 1:
+                    label = f"UNI {uni_folder.name}"
+                if len(folders) > 1:
+                    label = folder.name + (f", {label}" if len(uni_folders) > 1 else "")
+                options.append(Option(label, [Target(
+                    vault=self._free(folder / name, item), uni=uni, leftover=uni is None)]))
         if len(options) == 1:
             return Proposal([item], "S10", guess.reason, options, question=False)
         options = options[:3] + [self._stay(item)]
-        return Proposal([item], "S13", f"The vault has {len(folders)} folders for this lab", options)
+        where, count = ("The vault", len(folders)) if len(folders) > 1 else ("UNI", len(uni_folders))
+        return Proposal([item], "S13", f"{where} has {count} folders for this lab", options)
 
     def _new_lab(self, entry: SubjectMap, items: list[Item], guesses) -> Proposal:
         guess = guesses[id(items[0])]

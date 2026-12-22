@@ -28,11 +28,15 @@ def vault_problem(vault: Path) -> str | None:
             return "Git is working in the vault right now, or it stopped halfway"
         time.sleep(0.05)
     program = shutil.which("git")
-    if program and (git / "index").exists():
+    if (git / "index").exists():
+        if not program:
+            return "Git was not found, so the state of the vault can't be checked"
         result = subprocess.run(
             [program, "-C", str(vault), "ls-files", "--unmerged"], capture_output=True,
             env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, creationflags=subprocess.CREATE_NO_WINDOW)
-        if result.returncode == 0 and result.stdout.strip():
+        if result.returncode != 0:
+            return "Git can't read the state of the vault"
+        if result.stdout.strip():
             return "The vault has unresolved conflicts"
     return None
 

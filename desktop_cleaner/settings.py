@@ -73,9 +73,19 @@ def check_places(settings: Settings) -> list[str]:
             continue
         if label == "Vault" and not entries:
             problems.append(f"Vault folder is empty: {place}")
-    for label, place in (("Vault", settings.vault), ("Personal folder", settings.personal)):
-        if winfs.is_inside(place, settings.desktop):
+    # Real paths: a junction can lead to the same folder under another name.
+    desktop, uni, vault, personal = (
+        winfs.real(p) for p in (settings.desktop, settings.uni, settings.vault, settings.personal))
+    for label, place in (("Vault", vault), ("Personal folder", personal)):
+        if winfs.is_inside(place, desktop):
             problems.append(f"{label} must not be inside the Desktop: {place}")
+    for label, place in (("Vault", vault), ("UNI", uni)):
+        if winfs.is_inside(desktop, place):
+            problems.append(f"The Desktop must not be inside {label}: {place}")
+    if winfs.is_inside(uni, desktop) and uni.parent != desktop:
+        problems.append(f"UNI must be directly on the Desktop or outside of it: {uni}")
+    if not os.path.exists(personal.anchor):
+        problems.append(f"Personal folder is on a drive that is not available: {personal}")
     return problems
 
 

@@ -1,6 +1,7 @@
 """Carries out the answered plan. Each Desktop item is one job: it succeeds as a whole, or
 everything already done for it is put back."""
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -19,7 +20,8 @@ from desktop_cleaner.notes import LinkRequest, add_links, request_for
 from desktop_cleaner.ops import Refused
 from desktop_cleaner.plan import Plan
 from desktop_cleaner.settings import Settings, Subject
-from desktop_cleaner.undo import revert_job
+from desktop_cleaner.undo import forward_name as temporary_name
+from desktop_cleaner.undo import reason_of, revert_job
 
 _SPARE_SPACE = 50 * 2**20
 LINKS = -1      # the job number of the index notes
@@ -44,8 +46,11 @@ class Job:
     move_to: str = ""
     copies: list[dict] = field(default_factory=list)        # {"source", "target", "sha", "size"}
     replaces: str = ""
+    replaces_sha: str = ""
     # For a leftover without a question: every file in it and where its safe copies are.
     needs_copies: list[dict] | None = None
+    # For a leftover the owner chose: the vault files the question was about, as {"path", "sha"}.
+    relies_on: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -73,21 +78,43 @@ class Summary:
 def build_jobs(plan: Plan, choices: list[Choice], settings: Settings) -> Jobs:
     result = Jobs(left=[(s.path, s.reason) for s in plan.skipped])
     taken: set[str] = set()
+    known = {copy.path: copy.hashes.sha for copy in plan.index.files}
+    newest = _newest_replacements(choices)
     for choice in choices:
         for number, item in enumerate(choice.proposal.items):
             if choice.option is None:
                 result.left.append((item.path, "you skipped it"))
                 continue
             target = choice.proposal.options[choice.option].targets[number]
+            if target.replaces and newest[target.replaces] is not item:
+                result.left.append((item.path, f"a newer file, {newest[target.replaces].name}, "
+                                    "replaces the same vault file"))
+                continue
             job = _job(item, target, settings, taken)
+            job.replaces_sha = known.get(target.replaces, "")
             if not job.move_to and not job.copies:
                 result.left.append((item.path, "you kept it on the Desktop"))
                 continue
             only_leftover = target.leftover and not target.vault
-            if only_leftover and not choice.proposal.question and choice.proposal.situation != "S3":
+            if only_leftover and choice.proposal.question:
+                job.relies_on = [{"path": str(path), "sha": known[path]}
+                                 for path in choice.proposal.copies]
+            elif only_leftover and choice.proposal.situation != "S3":
                 job.needs_copies = _safe_copies(item, plan.index)
             result.jobs.append(job)
     return result
+
+
+def _newest_replacements(choices: list[Choice]) -> dict[Path, Item]:
+    newest = {}
+    for choice in choices:
+        if choice.option is not None:
+            for item, target in zip(choice.proposal.items,
+                                    choice.proposal.options[choice.option].targets, strict=True):
+                other = newest.get(target.replaces)
+                if target.replaces and (other is None or item.mtime > other.mtime):
+                    newest[target.replaces] = item
+    return newest
 
 
 def _job(item: Item, target: Target, settings: Settings, taken: set[str]) -> Job:
@@ -176,6 +203,8 @@ def finish_cleanup(settings: Settings, data: Path,
 
 def free_space(path: Path) -> int:
     while not ops.exists(path):
+        if path.parent == path:
+            raise Refusal(f"The drive {path} is not available")
         path = path.parent
     return shutil.disk_usage(winfs.long(path)).free
 
@@ -187,7 +216,8 @@ def _check_space(jobs: list[Job], data: Path) -> None:
         if job.move_to and not ops.same_drive(Path(job.path), Path(job.move_to)):
             writes.append((Path(job.move_to), job.size))
         if job.replaces and not ops.same_drive(Path(job.replaces), data):
-            writes.append((data, os.path.getsize(winfs.long(job.replaces))))
+            with contextlib.suppress(OSError):      # if it is gone, that job will say so
+                writes.append((data, os.path.getsize(winfs.long(job.replaces))))
         for path, size in writes:
             drive = ops.volume(path)
             needed[drive] += size
@@ -208,6 +238,8 @@ class _Runner:
     def run(self) -> Summary:
         writes_vault = any(job.copies or job.replaces for job in self.jobs)
         self.vault_problem = guard.vault_problem(self.settings.vault) if writes_vault else None
+        if self.vault_problem and self._vault_is_half_done():
+            raise Refusal(f"{self.vault_problem}. Settle it first, then finish the cleanup")
         for number, job in enumerate(self.jobs):
             if number in self.journal.jobs:
                 continue
@@ -219,20 +251,24 @@ class _Runner:
         self.journal.mark("ended")
         return self._summary()
 
+    def _vault_is_half_done(self) -> bool:
+        unfinished = [n for n in (LINKS, *range(len(self.jobs))) if n not in self.journal.jobs]
+        return _touches([a for n in unfinished for a in self.journal.actions(n)],
+                        self.settings.vault)
+
     def _attempt(self, number: int, job: Job) -> str:
         """Returns why the item was left alone, or an empty string."""
         try:
             # After a crash the job may be half done. Starting it again is simpler than guessing.
-            revert_job(self.journal, number, self.backups)
+            for _, problem in revert_job(self.journal, number, self.backups):
+                raise Refused(problem)
             self._check(job)
             self._carry_out(number, job)
             return ""
         except (Refused, Untouchable, OSError) as error:
             reason = reason_of(error)
-        try:
-            revert_job(self.journal, number, self.backups)
-        except (Refused, OSError) as error:
-            reason += f". Not everything could be put back: {reason_of(error)}"
+        for _, problem in revert_job(self.journal, number, self.backups):
+            reason += f". Not everything could be put back: {problem}"
         return reason
 
     def _check(self, job: Job) -> None:
@@ -249,8 +285,13 @@ class _Runner:
         if _fingerprint(inspect(Path(job.path))) != job.fingerprint:
             raise Refused("changed since the scan")
         for part in job.needs_copies or []:
-            if not any(_still_a_copy(part, Path(path)) for path in part["paths"]):
+            if not any(_still_a_copy(part, Path(path), Path(job.path)) for path in part["paths"]):
                 raise Refused(f"its safe copy is gone or has changed ({part['name']})")
+        if job.relies_on and not any(_has_sha(x["path"], x["sha"]) for x in job.relies_on):
+            raise Refused(f"the copy it was compared with is gone or has changed "
+                          f"({job.relies_on[0]['path']})")
+        if job.replaces and not _has_sha(job.replaces, job.replaces_sha):
+            raise Refused("the vault file it would replace is gone or has changed since the scan")
 
     def _carry_out(self, number: int, job: Job) -> None:
         if job.replaces:
@@ -260,10 +301,13 @@ class _Runner:
             self._move(number, old, backup, "replaced")
         for copy in job.copies:
             source, target = Path(copy["source"]), Path(copy["target"])
+            if ops.exists(target) and _has_sha(target, copy["sha"]):
+                continue        # identical content: nothing to copy
             self._make_folders(number, target.parent)
             action = self.journal.begin(number, "copy", source=str(source), target=str(target),
                                         content=copy["sha"])
-            ops.copy(source, target, copy["sha"], temporary_name(self.journal, action))
+            ops.copy(source, target, copy["sha"], temporary_name(self.journal, action),
+                     self._created(action))
             self.journal.done(action)
         if job.move_to:
             target = Path(job.move_to)
@@ -272,10 +316,10 @@ class _Runner:
 
     def _add_links(self) -> list[str]:
         """Links the new vault files in their index notes. Returns those that found no place."""
-        try:
+        # After a crash. If the owner edited a note meanwhile, links already there are found.
+        problem = guard.vault_problem(self.settings.vault)
+        if not problem:
             revert_job(self.journal, LINKS, self.backups)
-        except (Refused, OSError):
-            pass            # the owner edited the note meanwhile; links already there are found
         notes, missing = defaultdict(list), []
         for number, job in enumerate(self.jobs):
             for copy in job.copies if not self.journal.jobs[number] else []:
@@ -285,6 +329,9 @@ class _Runner:
                     notes[note].append((subject, request, copy["target"]))
         for note, entries in notes.items():
             targets = {request.path: target for _, request, target in entries}
+            if problem:
+                missing += targets.values()
+                continue
             try:
                 left = self._edit_note(note, entries[0][0], [r for _, r, _ in entries])
             except (Refused, OSError, UnicodeDecodeError):
@@ -308,7 +355,7 @@ class _Runner:
         temporary = temporary_name(self.journal, action)
         os.makedirs(winfs.long(backup.parent), exist_ok=True)
         ops.copy(note, backup, before, temporary)
-        ops.write_note(note, new, before, temporary)
+        ops.replace_note(note, new, before, temporary)
         self.journal.done(action)
         return missing
 
@@ -317,20 +364,24 @@ class _Runner:
         if role == "original" and isinstance(content, str) and [content] != self.jobs[number].fingerprint:
             raise Refused("changed since the scan")
         action = self.journal.begin(number, "move", source=str(source), target=str(target),
-                                    content=content, role=role)
-        ops.move(source, target, content, temporary_name(self.journal, action))
+                                    content=content, role=role, source_id=ops.file_id(source))
+        ops.move(source, target, content, temporary_name(self.journal, action),
+                 self._created(action))
         self.journal.done(action)
+
+    def _created(self, action: dict) -> Callable[[list[int]], None]:
+        return lambda identity: self.journal.created(action, identity)
 
     def _make_folders(self, number: int, folder: Path) -> None:
         missing = []
         while not ops.exists(folder):
+            if folder.parent == folder:
+                raise Refused(f"the drive {folder} is not available")
             missing.append(folder)
             folder = folder.parent
         for path in reversed(missing):
             action = self.journal.begin(number, "folder", target=str(path))
-            ops.checkpoint()
-            os.mkdir(winfs.long(path))
-            ops.checkpoint()
+            ops.make_folder(path, temporary_name(self.journal, action), self._created(action))
             self.journal.done(action)
 
     def _summary(self) -> Summary:
@@ -354,23 +405,28 @@ class _Runner:
         return summary
 
 
-def _still_a_copy(part: dict, path: Path) -> bool:
+def _has_sha(path: Path | str, sha: str) -> bool:
     try:
+        return compute(path).sha == sha
+    except OSError:
+        return False
+
+
+def _touches(actions: list[dict], vault: Path) -> bool:
+    return any(winfs.is_inside(Path(a[end]), vault) for a in actions if not a["reverted"]
+               for end in ("source", "target") if end in a)
+
+
+def _still_a_copy(part: dict, path: Path, item: Path) -> bool:
+    try:
+        # A file is not a copy of itself, whatever way its path is written.
+        if winfs.is_inside(os.path.realpath(path), os.path.realpath(item)):
+            return False
         hashes = compute(path)
     except OSError:
         return False
     return hashes.sha == part["sha"] or (
         part["text_sha"] is not None and hashes.text_sha == part["text_sha"])
-
-
-def reason_of(error: Exception) -> str:
-    if isinstance(error, OSError):
-        return f"Windows refused: {error.strerror or error}"
-    return str(error)
-
-
-def temporary_name(journal: Journal, action: dict) -> str:
-    return f"~dc-{journal.id}-{action['n']}.part"
 
 
 # Undo
@@ -385,28 +441,22 @@ def undo_last(settings: Settings, data: Path) -> UndoSummary:
     """Reverses the last cleanup, also one that was interrupted, and carries on with
     an undo that was interrupted."""
     journal = Journal.latest(journal_folder(data))
-    if journal is None or journal.marks.get("undone"):
+    if journal is None or journal.marks.get("undone") is True:
         raise Refusal("There is no cleanup to undo")
-    actions = [a for number in [LINKS, *range(len(journal.header["jobs"]))]
-               for a in journal.actions(number) if not a["reverted"]]
-    if any(winfs.is_inside(Path(a[end]), settings.vault)
-           for a in actions for end in ("source", "target") if end in a):
+    numbers = [LINKS, *reversed(range(len(journal.header["jobs"])))]
+    if _touches([a for number in numbers for a in journal.actions(number)], settings.vault):
         problem = guard.vault_problem(settings.vault)
         if problem:
             raise Refusal(f"{problem}. Settle it first, then undo")
+    journal.mark("undone", False)
     journal.mark("undoing")
     summary, backups = UndoSummary(), data / "backups" / journal.id
-    for number in [LINKS, *reversed(range(len(journal.header["jobs"])))]:
-        # A job that failed may still have actions that could not be put back at the time.
-        remaining = [a for a in journal.actions(number) if not a["reverted"]]
-        if not remaining:
-            continue
-        path = Path(remaining[0]["target"] if number == LINKS else journal.header["jobs"][number]["path"])
-        try:
-            revert_job(journal, number, backups)
-            if number != LINKS:
-                summary.restored.append(path)
-        except (Refused, OSError) as error:
-            summary.problems.append((path, reason_of(error)))
-    journal.mark("undone")
+    for number in numbers:
+        original = next((a for a in journal.actions(number)
+                         if a.get("role") == "original" and not a["reverted"]), None)
+        summary.problems += revert_job(journal, number, backups)
+        if original and original["reverted"] and not journal.jobs.get(number):
+            summary.restored.append(Path(original["source"]))
+    # With problems left, Undo can be tried again, but nothing has to wait for it.
+    journal.mark("undone", "partly" if summary.problems else True)
     return summary
