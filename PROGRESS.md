@@ -8,6 +8,7 @@
 - **0.1–0.2** Repository, ignore rules, private-word hook, documents. `SPEC.md` and `PLAN.md` approved.
 - **1.1–1.11** Read-only scan and the `plan` command. 224 tests pass.
 - **1.12** Run on the real Desktop: one question, 0.9 s, names, sizes and times unchanged.
+- **2.1–2.9** Cleanup, journal, vault guard, index links, undo, crash recovery, Recycle Bin. 426 tests pass.
 
 ## Code map
 
@@ -18,12 +19,17 @@
 | `index`, `vaultmap` | Safe copies; labs of each subject in the vault and `UNI` |
 | `desktop`, `classify`, `decide`, `plan` | Items on the Desktop, subject and lab, S1–S13, all together |
 | `report`, `cli` | The plan as text |
+| `cleanup` | Runs the answered plan, one job per Desktop item; `run_cleanup`, `finish_cleanup`, `undo_last`, `pending` |
+| `ops` | The only code that changes the owner's files |
+| `journal`, `undo` | What was intended and done; putting it back |
+| `guard`, `notes`, `recycle` | State of the vault's Git, links in index notes, Recycle Bin limits |
 
 `tests/world.py` builds the main test case. `Proposal`, `Option` and `Target` in `decide.py` are what phase 2 executes and phase 3 shows.
 
 ## Checked on real documents (scripts in `local/`, not committed)
 
 - `evaluate.py` hides each vault and `UNI` file in turn and guesses its place: 118 right, 126 become a question, 2 differ and both guesses are in fact right.
+- `replay_clean.py` cleans and undoes the same copies: nothing lost, exact starting state restored.
 - `replay.py` repeats the cleanup of 22 December on temporary copies: every proposal matches what was done by hand.
 
 ## Decisions made while building
@@ -32,6 +38,11 @@
 - Vault dates come from Git syncs, so for an older Desktop file "Keep both" is recommended, not "Leftover".
 - Teaching material without a lab number goes to `UNI` for the subject's newest lab.
 - Files that need no question choose their names before questions do.
+- A job succeeds as a whole or is put back. After a crash a half-done job is put back and started again.
+- The journal records intentions; undo reads from the disk what really happened.
+- If the owner's file can't come back in an undo, its vault copy stays too.
+- Index links are added after all files, as a job of their own.
+- The Recycle Bin is refused also when it is too full, because Windows would then delete older things from it.
 - Identical files that are both on the Desktop, such as `a.pdf` and `a (1).pdf`, share one card like S9.
 
 ## Open problems
