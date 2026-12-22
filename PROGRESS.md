@@ -1,7 +1,7 @@
 # Progress
 
-**Now:** phase 4 is built and reviewed. The owner has to approve two things: the first push and the first real cleanup.
-**Next:** the owner creates the empty public repository `desktop-cleaner` and approves the list of files; then push. Separately, 4.7 the first real cleanup.
+**Now:** phase 4 is built, reviewed and pushed to `rinmaruuu/desktop-cleaner`.
+**Next:** 4.7, the first real cleanup, only after the owner's explicit OK. Push after each finished task.
 
 ## Done
 
@@ -74,4 +74,3 @@
 - **For the owner:** the personal folder is set to `Documents\From Desktop`, not confirmed yet. It can be changed in Settings.
 - After a crash, an edit made inside one of the app's unfinished `~dc-….part` folders ends up in the backup folder, not back on the Desktop.
 - The real Recycle Bin has never been used, only a stand-in.
-- `gh` is not installed. Before the first push the owner creates the empty public repository and approves the list of files.
