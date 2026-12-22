@@ -3,7 +3,7 @@
 import os
 import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
@@ -23,6 +23,7 @@ from desktop_cleaner.vaultmap import Lab, SubjectMap, VaultMap
 MAX_VAULT_SIZE = 50 * 2**20
 DOCUMENTS = frozenset({".pdf", ".docx", ".pptx", ".odt", ".odp"})
 _SOURCES = (".c", ".cc", ".cpp", ".cxx", ".asm", ".s")
+_OTHER_LANGUAGES = {".cs", ".go", ".rs", ".kt", ".vb", ".pas", ".swift", ".iss", ".nsi"}
 _GENERATED_FOLDERS = {"objects", "listings", "project backups", ".vscode", "build", "debug",
                       "release", "__pycache__"}
 _MIN_TEXT = 20      # a shorter text is too little to call two documents the same
@@ -71,8 +72,9 @@ class Proposal:
 
 
 def decide(items: list[Item], settings: Settings, index: CopyIndex, vault: VaultMap,
-           classifier: Classifier, cache: Cache) -> list[Proposal]:
-    return _Decider(items, settings, index, vault, classifier, cache).run()
+           classifier: Classifier, cache: Cache, beside: Sequence[str] = ()) -> list[Proposal]:
+    """`beside`: names of Desktop files that are left alone, such as open ones."""
+    return _Decider(items, settings, index, vault, classifier, cache).run(beside)
 
 
 class _Decider:
@@ -85,10 +87,11 @@ class _Decider:
         self.cache: Cache = cache
         self._reserved: dict[str, Path] = {}
         self._subjects: dict[Path, str] = {}
+        self._new_folders: dict[tuple, Path] = {}
 
-    def run(self) -> list[Proposal]:
+    def run(self, beside: Sequence[str]) -> list[Proposal]:
         proposals, files = [], []
-        names = [item.name for item in self.items if item.kind != "folder"]
+        names = [item.name for item in self.items if item.kind != "folder"] + list(beside)
         for item in self.items:
             known = self._known(item, names)
             if known:
@@ -180,23 +183,27 @@ class _Decider:
             return Proposal([item], "S5", "Project folder. The subject is not clear",
                             [self._personal(item), *rest], label="Only copy", only_copies=only)
         uni = self._uni_place(item, guess)
-        entry, new_folder, members = self.vault[guess.subject], None, []
+        entry, new_folder, options = self.vault[guess.subject], None, []
         if guess.lab is not None:
-            labs = entry.labs_for(guess.lab, guess.variant)
-            if not labs:
+            folders = [lab.folder for lab in entry.labs_for(guess.lab, guess.variant)][:3]
+            if not folders:
                 new_folder = self._new_lab_folder(entry, guess, [item])
-            if len(labs) <= 1:
-                folder = labs[0].folder if labs else new_folder
+            for folder in folders or [new_folder]:
                 members = [(m.name, self._free(folder / PurePath(m.name), item))
                            for m in unknown if _belongs_in_vault(m)]
+                where = folder.name if len(folders) > 1 else "the vault"
+                if members:
+                    options.append(Option(f"UNI, code to {where}",
+                                          [Target(uni=uni, members=members)]))
         reason = f"Project folder. {guess.reason}"
-        if not members:
+        if not options:
             reason += ". Nothing from it is proposed for the vault"
-        options = [Option("UNI, code to the vault", [Target(uni=uni, members=members)])] if members \
-            else []
+            new_folder = None
+        elif len(options) > 1:
+            reason += f". The vault has {len(options)} folders for this lab"
         options.append(Option("UNI", [Target(uni=uni)]))
         return Proposal([item], "S5", reason, options + rest, label="Only copy", only_copies=only,
-                        new_folder=new_folder if members else None)
+                        new_folder=new_folder)
 
     def _guess_container(self, item: Item, members: list[Member]) -> Guess:
         texts = []
@@ -432,6 +439,12 @@ class _Decider:
                         f"{entry.name} yet", options, new_folder=folder)
 
     def _new_lab_folder(self, entry: SubjectMap, guess: Guess, items: list[Item]) -> Path:
+        key = (entry.name, guess.lab, guess.variant)
+        if key not in self._new_folders:
+            self._new_folders[key] = self._suggest_lab_folder(entry, guess, items)
+        return self._new_folders[key]
+
+    def _suggest_lab_folder(self, entry: SubjectMap, guess: Guess, items: list[Item]) -> Path:
         word = entry.subject.lab_words[0]
         name = f"{word} {guess.lab}" + (f" {guess.variant.upper()}" if guess.variant else "")
         for item in items:
@@ -534,9 +547,17 @@ def _junk_reason(item: Item, names: list[str]) -> str | None:
             other = PurePath(name)
             if other.suffix.lower() in _SOURCES and other.stem.casefold() == stem.casefold():
                 return f"Built from {name}, which is beside it"
-    if suffix in (".msi", ".msix") or (suffix == ".exe" and re.search("setup|install", fold(stem))):
+    if suffix in (".msi", ".msix"):
+        return "Program installer"
+    if suffix == ".exe" and re.search("setup|install", fold(stem)) \
+            and not any(_may_be_source(PurePath(name), stem) for name in names):
         return "Program installer"
     return None
+
+
+def _may_be_source(path: PurePath, program: str) -> bool:
+    return path.suffix.lower() in CODE | _OTHER_LANGUAGES and (
+        fold(path.stem) == fold(program) or re.search("setup|install", fold(path.stem)) is not None)
 
 
 def _belongs_in_vault(member: Member) -> bool:

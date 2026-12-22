@@ -43,5 +43,6 @@ def make_plan(settings: Settings, cache: Cache,
                             lambda path: progress("Vault and UNI", path))
     vault = VaultMap.build(settings)
     classifier = Classifier(vault, index, cache)
-    proposals = decide(scan.items, settings, index, vault, classifier, cache)
+    proposals = decide(scan.items, settings, index, vault, classifier, cache,
+                       beside=[s.path.name for s in scan.skipped])
     return Plan(proposals, scan.skipped, index.unreadable, index)

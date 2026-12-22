@@ -698,3 +698,48 @@ def test_everything_fits_in_a_small_window(world, open_window):
         for label in card.findChildren(QLabel):
             if label.isVisible() and label.wordWrap() and label.objectName() != "preview":
                 assert label.height() >= label.heightForWidth(label.width()), label.text()
+
+
+# What the window says is what happens
+
+def test_edited_names_are_shown(world, open_window):
+    world.put(world.desktop, {"SO_Lab8.txt": "so", "SO_Lab10_kolejki.txt": "a!"})
+    window = open_window()
+    review = scan(window)
+    row, = review.rows
+    row._start_renaming()
+    row.name_edit.selectAll()
+    QTest.keyClicks(row.name_edit, "opis.txt")
+    assert "opis.txt" in shown_text(row) and "→ Vault: SO\\Lab 8 - muteksy\\SO_Lab8.txt" not in shown_text(row)
+    card, = review.question_cards
+    answer(card, "Create the folder")
+    card.folder_edit.selectAll()
+    QTest.keyClicks(card.folder_edit, "Lab 10 - IPC")
+    card.name_edit.selectAll()
+    QTest.keyClicks(card.name_edit, "ipc.txt")
+    chosen = next(b for b in card.option_buttons if b.isChecked())
+    assert "Lab 10 - IPC\\ipc.txt" in shown_text(chosen)
+    clean(window)
+    assert (world.vault / "SO/Lab 10 - IPC/ipc.txt").exists()
+    assert (world.vault / "SO/Lab 8 - muteksy/opis.txt").exists()
+
+
+def test_obsidian_reminder_comes_before_the_cleanup(world, open_window, monkeypatch):
+    world.put(world.desktop, {"SO_Lab8.txt": "so"})
+    window = open_window()
+    monkeypatch.setattr(cleanup.winfs, "is_running", lambda name: False)
+    assert "Obsidian is not running" in shown_text(scan(window))
+    click(window.review.cancel_button)
+    monkeypatch.setattr(cleanup.winfs, "is_running", lambda name: True)
+    assert "Obsidian" not in shown_text(scan(window))
+
+
+def test_folder_name_is_shared_by_all_cards_of_a_lab(world, open_window):
+    world.put(world.desktop, {"SO_Lab10 projekt/a.uvproj": "<P/>",
+                              "SO_Lab10 projekt/main.c": "int nowe10;", "SO_Lab10_x.txt": "a!"})
+    first, second = scan(open_window()).question_cards
+    for card in (first, second):
+        click(card.option_buttons[0])
+    first.folder_edit.selectAll()
+    QTest.keyClicks(first.folder_edit, "Lab 10 - IPC")
+    assert second.folder_edit.text() == "Lab 10 - IPC" and "Lab 10 - IPC" in shown_text(second)

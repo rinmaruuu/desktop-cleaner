@@ -181,6 +181,10 @@ class ReviewPage(QWidget):
         self.review, self.settings = review, settings
         self.message = _Message()
         self._body.addWidget(self.message)
+        reminder = _Message()
+        self._body.addWidget(reminder)
+        if review.may_write_vault and not winfs.is_running("Obsidian.exe"):
+            reminder.setText("Obsidian is not running. Open it, so that the vault is synced.")
         if review.questions:
             self._body.addWidget(Label("Questions", "title"))
         for card in review.questions:
@@ -235,6 +239,9 @@ class ReviewPage(QWidget):
                 if not section.isHidden()]
 
     def refresh(self) -> None:
+        # One answer can change another card: a lab folder has one name for all its files.
+        for widget in (*self.question_cards, *self.rows):
+            widget.refresh()
         for name, (section, heading, rows) in self._groups.items():
             wanted = [row for row in self.rows if row.group == name]
             for position, row in enumerate(wanted):
@@ -246,9 +253,9 @@ class ReviewPage(QWidget):
         blocked = 0
         for widget in (*self.question_cards, *self.rows):
             problem = self.review.problem(widget.card)
-            widget.show_problem(problem)
+            widget.show_problem(problem or self.review.note(widget.card))
             blocked += bool(problem)
-        moving = sum(len(c.proposal.items) for c in self.review.cards if c.group != "Desktop")
+        moving = self.review.moving
         left = self.review.unanswered
         self.status.setText(
             f"{_count(left, 'question')} left. Answer or skip to continue." if left else
@@ -349,8 +356,8 @@ class DonePage(QWidget):
     def show_undo(self, summary: UndoSummary, settings: Settings, data: Path) -> None:
         self._begin("Undone, with exceptions" if summary.problems else "Undone",
                     "Settle what is listed below and click Undo again, or leave it as it is."
-                    if summary.problems else "", settings, data)
-        self._section("Could not be put back", [(p.name, why) for p, why in summary.problems])
+                    if summary.problems and cleanup.undoable(data) else "", settings, data)
+        self._section("Not as it was before", [(p.name, why) for p, why in summary.problems])
         self._section("Back on the Desktop", [(p.name, "") for p in summary.restored])
 
     def show_sent(self, sent: SendSummary, settings: Settings, data: Path) -> None:

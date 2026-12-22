@@ -7,8 +7,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from desktop_cleaner import ops, winfs
-from desktop_cleaner.cleanup import Choice
+from desktop_cleaner.cleanup import Choice, newest_replacements
 from desktop_cleaner.decide import MAX_VAULT_SIZE, Option, Proposal, Target
+from desktop_cleaner.desktop import Item
 from desktop_cleaner.plan import Plan
 from desktop_cleaner.remember import Memory
 from desktop_cleaner.settings import Settings
@@ -30,10 +31,17 @@ def name_problem(name: str) -> str:
     return "The name is too long" if len(name) > 200 else ""
 
 
+def folder_problem(name: str) -> str:
+    if name.startswith("."):
+        return "A folder name can't start with a dot: Obsidian hides such folders"
+    return name_problem(name)
+
+
 class Card:
     """One proposal and the answer to it."""
 
-    def __init__(self, proposal: Proposal, settings: Settings, usual: int | None = None):
+    def __init__(self, proposal: Proposal, settings: Settings, usual: int | None = None,
+                 folders: dict[Path, str] | None = None):
         self.proposal, self._settings = proposal, settings
         self.options = list(proposal.options)
         self.recommended = proposal.recommended if usual is None else usual
@@ -44,7 +52,8 @@ class Card:
         self.skipped = False
         self._before_skip = self.chosen
         self._name: str | None = None
-        self._folder: str | None = None
+        # Edited names of new lab folders. All cards of one lab share them.
+        self._folders = {} if folders is None else folders
         self._add_options()
 
     def _add_options(self) -> None:
@@ -63,7 +72,7 @@ class Card:
 
     def choose(self, option: int) -> None:
         self.chosen, self.skipped = option, False
-        self._name = self._folder = None
+        self._name = None
 
     def skip(self) -> None:
         self._before_skip = self.chosen
@@ -136,24 +145,24 @@ class Card:
         self._name = name
 
     @property
+    def creates_folder(self) -> bool:
+        return self.chosen is not None and _creates_folder(self.proposal, self.options[self.chosen])
+
+    @property
     def folder_name(self) -> str:
         """The lab folder this answer creates in the vault."""
         folder = self.proposal.new_folder
-        if folder is None or self.chosen is None or not any(
-                winfs.is_inside(path, folder) for t in self.options[self.chosen].targets
-                for path in _vault_paths(t)):
-            return ""
-        return folder.name if self._folder is None else self._folder
+        return self._folders.get(folder, folder.name) if self.creates_folder else ""
 
     def rename_folder(self, name: str) -> None:
-        self._folder = name
+        self._folders[self.proposal.new_folder] = name
 
     @property
     def problem(self) -> str:
         if self.chosen is None:
             return ""
-        if self._folder is not None and name_problem(self._folder):
-            return name_problem(self._folder)
+        if self.creates_folder and folder_problem(self.folder_name):
+            return folder_problem(self.folder_name)
         if self._name is not None and self.can_rename:
             suffix = self.proposal.items[self._renamed_item].path.suffix
             if name_problem(self._name):
@@ -176,17 +185,20 @@ class Card:
     @property
     def targets(self) -> list[Target]:
         """The chosen places with the edited names."""
-        targets = list(self.options[self.chosen].targets)
+        return self.targets_of(self.chosen)
+
+    def targets_of(self, option: int) -> list[Target]:
+        targets = list(self.options[option].targets)
         old = self.proposal.new_folder
-        if self._folder is not None and not name_problem(self._folder):
-            new = old.with_name(self._folder)
+        if old in self._folders and not folder_problem(self._folders[old]):
+            new = old.with_name(self._folders[old])
 
             def moved(path: Path | None) -> Path | None:
                 return new / path.relative_to(old) if path and winfs.is_inside(path, old) else path
 
             targets = [replace(t, vault=moved(t.vault), members=[
                 (name, moved(place)) for name, place in t.members]) for t in targets]
-        number = self._renamed_item
+        number = self._renamed_item if option == self.chosen else None
         if self._name is not None and number is not None and not name_problem(self._name):
             t = targets[number]
             targets[number] = replace(t, **{
@@ -212,6 +224,12 @@ class Card:
         return Choice(answered, 0, by_owner=changed)
 
 
+def _creates_folder(proposal: Proposal, option: Option) -> bool:
+    return proposal.new_folder is not None and any(
+        winfs.is_inside(path, proposal.new_folder) for t in option.targets
+        for path in _vault_paths(t))
+
+
 def _vault_paths(target: Target) -> list[Path]:
     return ([target.vault] if target.vault else []) + [place for _, place in target.members]
 
@@ -229,6 +247,8 @@ def _may_answer(proposal: Proposal, option: int) -> bool:
     chosen = proposal.options[option]
     if any(t.leftover and not t.vault for t in chosen.targets):
         return False
+    if _creates_folder(proposal, chosen):
+        return False        # every new lab is asked about once
     if any(t.replaces for t in chosen.targets):
         # Replacing is recommended only when the Desktop file is newer.
         return option == proposal.recommended
@@ -238,13 +258,14 @@ def _may_answer(proposal: Proposal, option: int) -> bool:
 class Review:
     def __init__(self, plan: Plan, settings: Settings, memory: Memory | None = None):
         self.plan, self._memory = plan, memory
-        self.cards = []
+        self.cards: list[Card] = []
+        folders: dict[Path, str] = {}
         for proposal in plan.proposals:
             usual = memory.find(proposal) if memory and proposal.question else None
             if usual is not None and proposal.options[usual].targets[0].replaces \
                     and not _may_answer(proposal, usual):
                 usual = None
-            self.cards.append(Card(proposal, settings, usual))
+            self.cards.append(Card(proposal, settings, usual, folders))
 
     @property
     def questions(self) -> list[Card]:
@@ -260,15 +281,36 @@ class Review:
 
     @property
     def can_clean(self) -> bool:
-        return (self.unanswered == 0 and any(c.group != "Desktop" for c in self.cards)
+        return (self.unanswered == 0 and self.moving > 0
                 and not any(self.problem(c) for c in self.cards))
+
+    def _overruled(self) -> list[Item]:
+        pairs = [(item, target) for c in self.cards if c.chosen is not None
+                 for item, target in zip(c.proposal.items, c.targets, strict=True)]
+        newest = newest_replacements(pairs)
+        return [i for i, t in pairs if t.replaces and newest[t.replaces] is not i]
+
+    @property
+    def moving(self) -> int:
+        """How many Desktop items the cleanup will move."""
+        return sum(t != Target() for c in self.cards if c.chosen is not None
+                   for t in c.targets) - len(self._overruled())
+
+    @property
+    def may_write_vault(self) -> bool:
+        return any(_vault_paths(t) for c in self.cards for o in c.options for t in o.targets)
+
+    def note(self, card: Card) -> str:
+        if any(item is i for i in self._overruled() for item in card.proposal.items):
+            return "A newer file replaces the same vault file, so this one will stay on the Desktop"
+        return ""
 
     def problem(self, card: Card) -> str:
         if card.chosen is None or card.problem:
             return card.problem
         used = Counter(key for c in self.cards if c.chosen is not None for key in _places(c))
         if any(used[key] > 1 for key in _places(card)):
-            return "This and another file would get the same name in the vault"
+            return "This and another file would get the same name in the same folder"
         return ""
 
     def choices(self) -> list[Choice]:
@@ -282,5 +324,6 @@ class Review:
 
 def _places(card: Card) -> list[str]:
     # Several files may replace one vault file: the cleanup takes the newest.
-    return [os.path.normcase(path) for target in card.targets if not target.replaces
-            for path in _vault_paths(target)]
+    return [os.path.normcase(path) for target in card.targets
+            for path in ([] if target.replaces else _vault_paths(target))
+            + [p for p in (target.uni, target.personal) if p]]

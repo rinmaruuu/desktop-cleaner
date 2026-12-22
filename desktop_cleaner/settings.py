@@ -82,6 +82,11 @@ def check_places(settings: Settings) -> list[str]:
     for label, place in (("Vault", vault), ("Personal folder", personal)):
         if winfs.is_inside(place, desktop):
             problems.append(f"{label} must not be inside the Desktop: {place}")
+    for label, place in (("the vault", vault), ("UNI", uni)):
+        if winfs.is_inside(personal, place):
+            problems.append(f"Personal folder must not be inside {label}: {personal}")
+    if winfs.real(settings.leftovers) != desktop / settings.leftovers.name:
+        problems.append(f"{settings.leftovers} is a link to another place. Remove the link first")
     for label, place in (("Vault", vault), ("UNI", uni)):
         if winfs.is_inside(desktop, place):
             problems.append(f"The Desktop must not be inside {label}: {place}")

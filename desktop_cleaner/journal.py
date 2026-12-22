@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,6 +17,7 @@ class Journal:
         self._actions: list[dict] = []
         self.jobs: dict[int, str] = {}      # finished job -> why it was left alone, or ""
         self.marks: dict[str, object] = {}
+        self._unusable = False
 
     @property
     def id(self) -> str:
@@ -24,10 +26,10 @@ class Journal:
     @classmethod
     def create(cls, folder: Path, header: dict) -> "Journal":
         folder.mkdir(parents=True, exist_ok=True)
-        time, number = datetime.now(UTC).strftime("%Y%m%d-%H%M%S"), 0
-        while (file := folder / f"{time}-{number}.jsonl").exists():
-            number += 1
-        journal = cls(file, header)
+        # Numbered, because the clock can go back.
+        number = max(map(_number, folder.glob("*.jsonl")), default=0) + 1
+        time = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        journal = cls(folder / f"{number:06}-{time}.jsonl", header)
         journal._write({"header": header})
         return journal
 
@@ -54,12 +56,19 @@ class Journal:
         return journal
 
     @classmethod
-    def latest(cls, folder: Path) -> "Journal | None":
-        for file in sorted(folder.glob("*.jsonl"), reverse=True):
+    def newest_first(cls, folder: Path) -> "Iterator[Journal]":
+        for file in sorted(folder.glob("*.jsonl"), key=_number, reverse=True):
             # Without a complete first line nothing was done.
             if b"\n" in file.read_bytes():
-                return cls.open(file)
-        return None
+                yield cls.open(file)
+
+    @classmethod
+    def latest(cls, folder: Path) -> "Journal | None":
+        return next(cls.newest_first(folder), None)
+
+    @property
+    def started(self) -> datetime:
+        return datetime.strptime(self.id.split("-", 1)[1], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
 
     def begin(self, job: int, op: str, **details) -> dict:
         n = len(self._actions)
@@ -89,13 +98,30 @@ class Journal:
         return bool(self.marks.get("ended"))
 
     def _write(self, record: dict) -> None:
+        if self._unusable:
+            raise JournalError(f"The journal can't be written: {self.file}")
         line = json.dumps(record, ensure_ascii=False) + "\n"
-        with self.file.open("ab") as file:
-            file.write(line.encode("utf-8", "surrogatepass"))
-            file.flush()
-            os.fsync(file.fileno())
+        size = self.file.stat().st_size if self.file.exists() else 0
+        try:
+            with self.file.open("ab") as file:
+                file.write(line.encode("utf-8", "surrogatepass"))
+                file.flush()
+                os.fsync(file.fileno())
+        except OSError:
+            self._take_back(size)
+            raise
         if "header" not in record:
             self._apply(record)
+
+    def _take_back(self, size: int) -> None:
+        """Half a line, or one that was never applied, would spoil everything after it."""
+        try:
+            with self.file.open("r+b") as file:
+                file.truncate(size)
+                os.fsync(file.fileno())
+        except OSError as error:
+            self._unusable = True
+            raise JournalError(f"The journal can't be written: {self.file}") from error
 
     def _apply(self, record: dict) -> None:
         if "begin" in record:
@@ -110,3 +136,8 @@ class Journal:
             self.jobs[record["job"]] = record["left_alone"]
         else:
             self.marks[record["mark"]] = record["value"]
+
+
+def _number(file: Path) -> int:
+    first = file.stem.split("-")[0]
+    return int(first) if first.isdecimal() else 0

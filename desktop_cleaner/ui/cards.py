@@ -52,7 +52,6 @@ class OptionButton(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self.label, self.recommended = option.label, recommended
         self.setAccessibleName(option.label + (", recommended" if recommended else ""))
-        self.setAccessibleDescription(". ".join(lines))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(2)
@@ -61,13 +60,19 @@ class OptionButton(QPushButton):
         if recommended:
             top.addWidget(chip("Recommended", calm=True))
         layout.addLayout(top)
-        if lines:
-            layout.addWidget(Label("\n".join(lines), "muted"))
+        self._lines = Label("", "muted")
+        layout.addWidget(self._lines)
+        self.show_lines(lines)
         for label in self.findChildren(QWidget):
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
         policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
+
+    def show_lines(self, lines: list[str]) -> None:
+        self._lines.setText("\n".join(lines))
+        self._lines.setVisible(bool(lines))
+        self.setAccessibleDescription(". ".join(lines))
 
     # A button measures only its own text, not the layout inside.
     def hasHeightForWidth(self) -> bool:
@@ -108,6 +113,7 @@ class _Answering:
         self.changed.emit()
 
     def _rename(self, text: str) -> None:
+        self.refused = ""
         self.card.rename(text)
         self.changed.emit()
 
@@ -205,6 +211,7 @@ class QuestionCard(_Answering, QWidget):
 
     def menu(self) -> QMenu:
         menu = QMenu(self)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
         for number, option in enumerate(self.card.options):
             if number not in self._visible_options():
                 menu.addAction(_menu_text(option.label), lambda n=number: self._choose(n))
@@ -219,21 +226,31 @@ class QuestionCard(_Answering, QWidget):
             self._fill_options()
         for (number, _), button in zip(shown, self.option_buttons, strict=True):
             button.setChecked(number == self.card.chosen)
+            button.show_lines(self._lines(number))
         self.skip_button.setChecked(self.card.skipped)
         self.skip_button.setText("Skipped" if self.card.skipped else "Skip")
-        self.more_button.setVisible(bool(self.menu().actions()))
+        self.more_button.setVisible(
+            len(self.card.options) > len(shown) or len(self.card.proposal.items) == 1)
         self.remember.setEnabled(self.card.can_remember)
         for label, edit, wanted, text in (
                 (self.name_label, self.name_edit, self.card.can_rename,
                  self.card.name if self.card.can_rename else ""),
-                (self.folder_label, self.folder_edit, bool(self.card.folder_name),
+                (self.folder_label, self.folder_edit, self.card.creates_folder,
                  self.card.folder_name)):
             label.setVisible(wanted)
             edit.setVisible(wanted)
-            edit.setText(text)
+            if edit.text() != text:         # setting it would move the cursor
+                edit.setText(text)
         self._frame.setProperty("answered", "true" if self.card.answered else "false")
         self._frame.style().unpolish(self._frame)
         self._frame.style().polish(self._frame)
+
+    def _lines(self, number: int) -> list[str]:
+        names = [i.name for i in self.card.proposal.items]
+        lines = places(self.card.targets_of(number), names, self.settings)
+        if lines == [LEFTOVERS]:
+            return [f"Moved to {self.settings.leftovers.name} on the Desktop, not deleted"]
+        return lines
 
     def _fill_options(self) -> None:
         for button in self.option_buttons:
@@ -241,13 +258,8 @@ class QuestionCard(_Answering, QWidget):
             button.hide()
             button.deleteLater()
         self.option_buttons = []
-        names = [i.name for i in self.card.proposal.items]
         for number, _ in self._shown:
-            option = self.card.options[number]
-            lines = places(option.targets, names, self.settings)
-            if lines == [LEFTOVERS]:
-                lines = [f"Moved to {self.settings.leftovers.name} on the Desktop, not deleted"]
-            button = OptionButton(option, lines,
+            button = OptionButton(self.card.options[number], self._lines(number),
                                   number == self.card.recommended)
             button.clicked.connect(lambda _=False, n=number: self._choose(n))
             self._options.addWidget(button)
@@ -326,6 +338,7 @@ class Row(_Answering, QWidget):
 
     def menu(self) -> QMenu:
         menu = QMenu(self)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
         for number, option in enumerate(self.card.options):
             action = menu.addAction(_menu_text(option.label), lambda n=number: self._choose(n))
             action.setCheckable(True)
@@ -358,7 +371,7 @@ class Row(_Answering, QWidget):
         if included:
             self.group = self.card.group
             names = [i.name for i in self.card.proposal.items]
-            lines = places(self.card.options[self.card.chosen].targets, names, self.settings)
+            lines = places(self.card.targets, names, self.settings)
             # The leftovers group already says where its files go.
             self._places.setText("\n".join(f"→ {line}" for line in lines if line != LEFTOVERS))
             self._places.setVisible(any(line != LEFTOVERS for line in lines))

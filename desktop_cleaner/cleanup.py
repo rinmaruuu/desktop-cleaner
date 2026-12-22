@@ -6,9 +6,9 @@ import hashlib
 import os
 import shutil
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from desktop_cleaner import guard, ops, winfs
@@ -20,9 +20,9 @@ from desktop_cleaner.journal import Journal
 from desktop_cleaner.notes import LinkRequest, add_links, request_for
 from desktop_cleaner.ops import Refused
 from desktop_cleaner.plan import Plan
-from desktop_cleaner.settings import Settings, Subject
+from desktop_cleaner.settings import Settings, Subject, check_places
 from desktop_cleaner.undo import forward_name as temporary_name
-from desktop_cleaner.undo import reason_of, revert_job
+from desktop_cleaner.undo import moved_away, reason_of, revert_job
 
 _SPARE_SPACE = 50 * 2**20
 LINKS = -1      # the job number of the index notes
@@ -81,7 +81,11 @@ def build_jobs(plan: Plan, choices: list[Choice], settings: Settings) -> Jobs:
     result = Jobs(left=[(s.path, s.reason) for s in plan.skipped])
     taken: set[str] = set()
     known = {copy.path: copy.hashes.sha for copy in plan.index.files}
-    newest = _newest_replacements(choices)
+    newest = newest_replacements(
+        pair for choice in choices if choice.option is not None
+        for pair in zip(choice.proposal.items, choice.proposal.options[choice.option].targets,
+                        strict=True))
+    replaced = {str(path) for path in newest}
     for choice in choices:
         for number, item in enumerate(choice.proposal.items):
             if choice.option is None:
@@ -100,22 +104,27 @@ def build_jobs(plan: Plan, choices: list[Choice], settings: Settings) -> Jobs:
             only_leftover = target.leftover and not target.vault
             if only_leftover and (choice.proposal.question or choice.by_owner):
                 job.relies_on = [{"path": str(path), "sha": known[path]}
-                                 for path in choice.proposal.copies]
+                                 for path in choice.proposal.copies if str(path) not in replaced]
+                lost = choice.proposal.copies and not job.relies_on
             elif only_leftover and choice.proposal.situation != "S3":
-                job.needs_copies = _safe_copies(item, plan.index)
+                job.needs_copies = _safe_copies(item, plan.index, replaced)
+                lost = any(not part["paths"] for part in job.needs_copies)
+            else:
+                lost = False
+            if lost:
+                result.left.append((item.path, "the vault file it is a copy of is being replaced"))
+                continue
             result.jobs.append(job)
     return result
 
 
-def _newest_replacements(choices: list[Choice]) -> dict[Path, Item]:
+def newest_replacements(chosen: Iterable[tuple[Item, Target]]) -> dict[Path, Item]:
+    """The item that wins when several should replace the same vault file."""
     newest = {}
-    for choice in choices:
-        if choice.option is not None:
-            for item, target in zip(choice.proposal.items,
-                                    choice.proposal.options[choice.option].targets, strict=True):
-                other = newest.get(target.replaces)
-                if target.replaces and (other is None or item.mtime > other.mtime):
-                    newest[target.replaces] = item
+    for item, target in chosen:
+        other = newest.get(target.replaces)
+        if target.replaces and (other is None or item.mtime > other.mtime):
+            newest[target.replaces] = item
     return newest
 
 
@@ -147,11 +156,14 @@ def _fingerprint(item: Item) -> list:
     return [[m.name, m.hashes.sha] for m in item.members()]
 
 
-def _safe_copies(item: Item, index: CopyIndex) -> list[dict]:
+def _safe_copies(item: Item, index: CopyIndex, replaced: set[str]) -> list[dict]:
+    def copies(hashes: Hashes) -> list[str]:
+        return [path for path in _copies_of(hashes, index) if path not in replaced]
+
     parts = {item.name: item.hashes} if item.hashes else {}
-    if not item.hashes or not _copies_of(item.hashes, index):
-        parts = {m.name: m.hashes for m in item.members()} or parts
-    return [{"name": name, "sha": h.sha, "text_sha": h.text_sha, "paths": _copies_of(h, index)}
+    if item.kind != "file" and not (item.hashes and copies(item.hashes)):
+        parts = {m.name: m.hashes for m in item.members()}
+    return [{"name": name, "sha": h.sha, "text_sha": h.text_sha, "paths": copies(h)}
             for name, h in parts.items()]
 
 
@@ -176,9 +188,21 @@ def journal_folder(data: Path) -> Path:
     return data / "journal"
 
 
+def _last(data: Path) -> Journal | None:
+    """The last cleanup. One that moved nothing does not count: Undo still means the one before."""
+    return next((j for j in Journal.newest_first(journal_folder(data)) if not _moved_nothing(j)),
+                None)
+
+
+def _moved_nothing(journal: Journal) -> bool:
+    numbers = range(len(journal.header["jobs"]))
+    return journal.ended and all(journal.jobs.get(n) for n in numbers) and not any(
+        a["op"] != "folder" and not a["reverted"] for n in numbers for a in journal.actions(n))
+
+
 def pending(data: Path) -> Journal | None:
     """A cleanup or an undo that was interrupted."""
-    journal = Journal.latest(journal_folder(data))
+    journal = _last(data)
     if journal is None or journal.marks.get("undone"):
         return None
     return journal if not journal.ended or journal.marks.get("undoing") else None
@@ -190,6 +214,7 @@ def run_cleanup(jobs: Jobs, settings: Settings, data: Path,
         raise Refusal("The last cleanup was interrupted. Finish or undo it first")
     if not jobs.jobs:
         return Summary(left=jobs.left)
+    _check_places(settings)
     _check_space(jobs.jobs, data)
     journal = Journal.create(journal_folder(data), {
         "jobs": [asdict(job) for job in jobs.jobs],
@@ -203,7 +228,14 @@ def finish_cleanup(settings: Settings, data: Path,
     journal = pending(data)
     if journal is None or journal.marks.get("undoing"):
         raise Refusal("There is no cleanup to finish")
+    _check_places(settings)
     return _Runner(journal, settings, data, progress).run()
+
+
+def _check_places(settings: Settings) -> None:
+    problems = check_places(settings)
+    if problems:
+        raise Refusal("\n".join(problems))
 
 
 def free_space(path: Path) -> int:
@@ -382,6 +414,9 @@ class _Runner:
         while not ops.exists(folder):
             if folder.parent == folder:
                 raise Refused(f"the drive {folder} is not available")
+            if folder in (self.settings.vault, self.settings.uni, self.settings.desktop):
+                # A new one would only look like the place that is gone.
+                raise Refused(f"the folder {folder} is gone")
             missing.append(folder)
             folder = folder.parent
         for path in reversed(missing):
@@ -444,16 +479,16 @@ class UndoSummary:
 
 def undoable(data: Path) -> datetime | None:
     """When the cleanup that Undo would reverse was started."""
-    journal = Journal.latest(journal_folder(data))
+    journal = _last(data)
     if journal is None or journal.marks.get("undone") is True:
         return None
-    return datetime.strptime(journal.id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+    return journal.started
 
 
 def undo_last(settings: Settings, data: Path) -> UndoSummary:
     """Reverses the last cleanup, also one that was interrupted, and carries on with
     an undo that was interrupted."""
-    journal = Journal.latest(journal_folder(data))
+    journal = _last(data)
     if journal is None or journal.marks.get("undone") is True:
         raise Refusal("There is no cleanup to undo")
     numbers = [LINKS, *reversed(range(len(journal.header["jobs"])))]
@@ -464,6 +499,8 @@ def undo_last(settings: Settings, data: Path) -> UndoSummary:
     journal.mark("undone", False)
     journal.mark("undoing")
     summary, backups = UndoSummary(), data / "backups" / journal.id
+    gone = [Path(a["target"]) for number in numbers for a in journal.actions(number)
+            if moved_away(a, backups)]
     for number in numbers:
         original = next((a for a in journal.actions(number)
                          if a.get("role") == "original" and not a["reverted"]), None)
@@ -472,4 +509,6 @@ def undo_last(settings: Settings, data: Path) -> UndoSummary:
             summary.restored.append(Path(original["source"]))
     # With problems left, Undo can be tried again, but nothing has to wait for it.
     journal.mark("undone", "partly" if summary.problems else True)
+    summary.problems += [(path, "is no longer there. If you moved it, it is still in the new place")
+                         for path in gone]
     return summary

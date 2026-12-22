@@ -19,8 +19,8 @@ def revert_job(journal: Journal, job: int, backups: Path) -> list[tuple[Path, st
     problems = []
     for action in reversed(actions):
         try:
-            _REVERT[action["op"]](journal, action, backups)
-            journal.reverted(action)
+            if _REVERT[action["op"]](journal, action, backups) is not False:
+                journal.reverted(action)
         except (Refused, OSError) as error:
             if action.get("role") == "original":
                 # The owner's file can't come back, so its copy in the vault must stay too.
@@ -66,11 +66,38 @@ def _is_part(found: Content, whole: Content) -> bool:
         and set(found["folders"]) <= set(whole["folders"])
 
 
+def _is_unfinished_copy(part: Path, source: Path) -> bool:
+    """Whether everything in `part` is also in `source`. The owner may have worked in it."""
+    if not os.path.isdir(winfs.long(part)):
+        return _begins_with(source, part)
+    for folder, _, files in os.walk(winfs.long(part)):
+        here = winfs.plain(folder)
+        original = source / here.relative_to(part)
+        for name in files:
+            # Files are copied under temporary names here too.
+            wanted = [original / name] if not name.startswith("~dc-") else (
+                [p for p in original.iterdir() if p.is_file()] if original.is_dir() else [])
+            if not any(_begins_with(whole, here / name) for whole in wanted):
+                return False
+    return True
+
+
+def _begins_with(whole: Path, part: Path) -> bool:
+    try:
+        with open(winfs.long(whole), "rb") as a, open(winfs.long(part), "rb") as b:
+            while chunk := b.read(2**20):
+                if a.read(len(chunk)) != chunk:
+                    return False
+        return True
+    except OSError:
+        return False
+
+
 def _settle(journal, action, backups, part: Path, final: Path | None, source: Path) -> None:
     """Deals with a copy that a crash left under its temporary name."""
     if not exists(part):
         return
-    if _holds(source, action["content"]):
+    if _holds(source, action["content"]) and _is_unfinished_copy(part, source):
         ops.discard(part)
     elif final and not exists(final) and _holds(part, action["content"]):
         # A power cut can lose the last rename and keep the removal of the source.
@@ -79,11 +106,21 @@ def _settle(journal, action, backups, part: Path, final: Path | None, source: Pa
         _set_aside(journal, action, part, backups)
 
 
-def _revert_folder(journal: Journal, action: dict, backups: Path) -> None:
+def _revert_folder(journal: Journal, action: dict, backups: Path) -> bool:
+    """False: not empty yet, so a repeated Undo has to look again."""
     target = Path(action["target"])
     ops.remove_empty_folder(target.with_name(forward_name(journal, action)))
-    if _is_ours(action):
-        ops.remove_empty_folder(target)
+    if not _is_ours(action):
+        return True
+    ops.remove_empty_folder(target)
+    return not exists(target)
+
+
+def moved_away(action: dict, backups: Path) -> bool:
+    """Whether the owner took away a copy that the cleanup made."""
+    return (action["op"] == "copy" and action["done"] and not action["reverted"]
+            and not exists(Path(action["target"]))
+            and not exists(backups / "undone" / str(action["n"])))
 
 
 def _revert_copy(journal: Journal, action: dict, backups: Path) -> None:
